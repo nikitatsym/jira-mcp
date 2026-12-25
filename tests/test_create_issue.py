@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from jira_mcp.server import _build_params_model, _coerce_call
 from jira_mcp.tools import create_issue
 
 
@@ -14,8 +15,6 @@ from jira_mcp.tools import create_issue
 def _disable_brief(monkeypatch):
     """Brief enforcement off so tests focus on wire shape."""
     monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "0")
-    from jira_mcp.config import _reset_settings
-    _reset_settings()
 
 
 def _post_then_get(
@@ -85,7 +84,6 @@ class TestPositiveWireShapes:
 class TestNegativeCases:
     def test_camelcase_parent_key_rejected_at_dispatch(self):
         """Unknown wire-name via dispatch raises field-level Pydantic error."""
-        from jira_mcp.server import _build_params_model, _coerce_call
         create_issue._params_model = _build_params_model(create_issue)
         with pytest.raises(ValueError) as exc:
             _coerce_call(create_issue, {
@@ -144,8 +142,6 @@ class TestVerifyAfterCreate:
 class TestBriefEnforcement:
     def test_brief_required_when_max_gt_zero(self, mock_jira, monkeypatch):
         monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "100")
-        from jira_mcp.config import _reset_settings
-        _reset_settings()
         with pytest.raises(ValueError) as exc:
             create_issue(
                 project_key="MCPT", issue_type="Task", summary="x",

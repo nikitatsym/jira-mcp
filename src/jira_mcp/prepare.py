@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from .config import get_settings
-from .registry import _UNSET
+from .registry import UNSET
 
 _BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
 
@@ -22,7 +22,7 @@ def _extract_brief(text: str | None) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def _validate_brief(text: str | None) -> None:
+def validate_brief(text: str | None) -> None:
     """Raise if MCP_JIRA_BRIEF_MAX>0 and text lacks/exceeds <brief>...</brief>."""
     brief_max = get_settings().mcp_jira_brief_max
     if brief_max == 0:
@@ -44,24 +44,19 @@ def _validate_brief(text: str | None) -> None:
 # ── Payload assembly ────────────────────────────────────────────────────────
 
 
-def _ok(data):
+def ok(data):
     if data is None:
         return {"status": "ok"}
     return data
 
 
-def _fields(payload: dict) -> dict:
-    """Wrap a field payload into Jira's `{"fields": ...}` envelope."""
-    return {"fields": payload}
-
-
-def _body(
+def build_payload(
     local_vars: dict,
     exclude=(),
     rename: dict | None = None,
     keep_null=(),
 ) -> dict:
-    """Drop _UNSET/None from locals; keep_null= opts specific keys into JSON null."""
+    """Drop UNSET/None from locals; keep_null= opts specific keys into JSON null."""
     excl = set(exclude)
     rmap = rename or {}
     keep = set(keep_null)
@@ -69,7 +64,7 @@ def _body(
     for k, v in local_vars.items():
         if k in excl:
             continue
-        if v is _UNSET:
+        if v is UNSET:
             continue
         if v is None and k not in keep:
             continue
@@ -80,7 +75,7 @@ def _body(
 # ── ADF helpers ─────────────────────────────────────────────────────────────
 
 
-def _text_to_adf(text: str) -> dict:
+def text_to_adf(text: str) -> dict:
     """Wrap plain text into minimal ADF paragraph nodes."""
     paragraphs = []
     for line in text.split("\n"):
@@ -94,7 +89,7 @@ def _text_to_adf(text: str) -> dict:
     return {"version": 1, "type": "doc", "content": paragraphs}
 
 
-def _adf_to_text(adf: dict) -> str:
+def adf_to_text(adf: dict) -> str:
     """Extract plain text from ADF document."""
     if not isinstance(adf, dict):
         return str(adf) if adf else ""
@@ -127,14 +122,14 @@ _RESHAPED_WIRE_NAMES = frozenset({
 })
 
 
-def _prepare_issue_fields(sent: dict) -> dict:
-    """Map _body() output to Jira wire shapes. custom_fields merges flat."""
+def prepare_issue_fields(sent: dict) -> dict:
+    """Map build_payload() output to Jira wire shapes. custom_fields merges flat."""
     mapped: dict[str, Any] = {}
     for k, v in sent.items():
         if k == "custom_fields":
             continue  # handled at the bottom after the rest is built
         if k in ("description", "environment"):
-            mapped[k] = _text_to_adf(v) if isinstance(v, str) else v
+            mapped[k] = text_to_adf(v) if isinstance(v, str) else v
         elif k in ("assignee", "reporter"):
             mapped[k] = {"accountId": v} if isinstance(v, str) else v
         elif k == "priority":
@@ -177,7 +172,7 @@ def _prepare_issue_fields(sent: dict) -> dict:
 # ── Verify-writes ───────────────────────────────────────────────────────────
 
 
-def _verify_response(
+def verify_response(
     sent_fields: dict,
     received_issue: dict | None,
     *,
@@ -230,7 +225,7 @@ def _verify_top_level(
     *,
     skip: frozenset[str] | set[str] = frozenset(),
 ) -> None:
-    """Like _verify_response but flat — for comment endpoints (no fields wrapper)."""
+    """Like verify_response but flat — for comment endpoints (no fields wrapper)."""
     if not sent:
         return
     if not received or not isinstance(received, dict):

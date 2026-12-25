@@ -51,7 +51,7 @@ from typing import Any, Literal, TypeGuard
 import pytest
 
 from jira_mcp import tools
-from jira_mcp.registry import _UNSET
+from jira_mcp.registry import UNSET
 
 # Ops whose call shape the extractor below cannot read. ONLY code shapes belong
 # here - never a name mismatch, which is the whole point of this test.
@@ -95,8 +95,8 @@ _NO_PAYLOAD_KWARGS = frozenset({"headers"})
 # The client factory the extractor already models; its own source trips the
 # wire marker below. Everything else that reaches the marker inside a helper is
 # a wire call hiding from the check.
-_PLUMBING = frozenset({"_get_client"})
-_WIRE_MARKER = re.compile(r"_get_client\(|httpx\.")
+_PLUMBING = frozenset({"get_client"})
+_WIRE_MARKER = re.compile(r"get_client\(|httpx\.")
 
 # Statically unknown payload: an object the caller hands over whole.
 _OPAQUE: None = None
@@ -182,7 +182,7 @@ class _OpExtractor:
         return [] if self.blocked else found
 
     def _bound_clients(self) -> set[str]:
-        """Names bound to a client, as in `client = _get_client()`."""
+        """Names bound to a client, as in `client = get_client()`."""
         names: set[str] = set()
         for node in self._walk():
             if isinstance(node, ast.Assign):
@@ -191,12 +191,12 @@ class _OpExtractor:
                 targets, value = [node.target], node.value
             else:
                 continue
-            if _is_call_to(value, "_get_client"):
+            if _is_call_to(value, "get_client"):
                 names |= {t.id for t in targets if isinstance(t, ast.Name)}
         return names
 
     def _is_client(self, node: ast.expr | None) -> bool:
-        if _is_call_to(node, "_get_client"):
+        if _is_call_to(node, "get_client"):
             return True
         return isinstance(node, ast.Name) and node.id in self.clients
 
@@ -253,10 +253,6 @@ class _OpExtractor:
             return set()
         if isinstance(value, ast.Dict):
             return self._dict_keys(value)
-        # _fields() is the {"fields": ...} envelope; its contents are Jira
-        # field ids, which the spec does not model (see the module docstring).
-        if _is_call_to(value, "_fields"):
-            return {"fields"}
         if isinstance(value, ast.Name):
             return self._resolve_var(value.id)
         self._block(f"payload is a {type(value).__name__}, not a readable dict")
@@ -298,9 +294,9 @@ class _OpExtractor:
         if isinstance(node.func, ast.Attribute) and _is_named(node.func.value, name):
             self._block(f"{name}.{node.func.attr}() mutates the payload")
             return
-        # The wire call is where the payload is meant to go, and _fields() is
-        # modelled plumbing; anything else could put a name on the wire.
-        if self._is_client_call(node) or _is_call_to(node, "_fields"):
+        # The wire call is where the payload is meant to go; anything else
+        # could put a name on the wire.
+        if self._is_client_call(node):
             return
         arguments = [*node.args, *(kw.value for kw in node.keywords)]
         if any(_is_named(argument, name) for argument in arguments):
@@ -799,7 +795,7 @@ def test_body_field_sources_ignore_nested_json_keys() -> None:
 
 
 def _omitting_default(default: Any) -> bool:
-    return default is None or default is _UNSET
+    return default is None or default is UNSET
 
 
 def _literal_values(annotation: Any) -> frozenset[str]:
@@ -851,7 +847,7 @@ def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
     """A spec-required property must be supplied by a required MCP argument.
 
     Checking only that the source mentions a field is insufficient: a body
-    builder can omit it when its argument defaults to None or _UNSET. A
+    builder can omit it when its argument defaults to None or UNSET. A
     concrete default is safe because the extracted field is unconditional.
     """
     findings: list[str] = []

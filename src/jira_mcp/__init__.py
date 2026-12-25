@@ -5,7 +5,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from .client import JiraClient
 from .config import Settings
 from .server import mcp
-from .tools import _get_client, client_var
+from .tools import client_var, get_client
 
 __all__ = ["JiraClient", "Settings", "client_var", "main", "mcp"]
 
@@ -25,7 +25,7 @@ def main() -> None:
     args = parser.parse_args()
 
     # Refuse to start on a credential the backend rejects, instead of failing the first call.
-    _get_client().check()
+    get_client().check()
 
     if args.http:
         # Stateless: the gateway in front opens a session per call; nothing outlives a request.

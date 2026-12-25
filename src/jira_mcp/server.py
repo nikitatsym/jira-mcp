@@ -27,7 +27,7 @@ from pydantic_core import PydanticUndefined
 
 from . import tools as _tools_module
 from .client import APIError
-from .registry import _UNSET, ROOT, _Unset
+from .registry import ROOT, UNSET, Unset
 
 mcp = MCPServer("jira")
 
@@ -142,12 +142,12 @@ def _build_params_model(fn) -> type[BaseModel]:
         ann = hints.get(name, Any)
         if param.default is inspect.Parameter.empty:
             fields[name] = (ann, ...)
-        elif isinstance(param.default, _Unset):
-            # Use default_factory so Pydantic stores `_UNSET` only at
+        elif isinstance(param.default, Unset):
+            # Use default_factory so Pydantic stores `UNSET` only at
             # materialisation time. Combined with `model_dump(exclude_unset=True)`
             # in `_coerce_call`, the caller's "omitted" state survives all the
-            # way to `_body`/`_call`, which then drops it from the payload.
-            fields[name] = (ann, Field(default_factory=lambda: _UNSET))
+            # way to `build_payload`, which then drops it from the payload.
+            fields[name] = (ann, Field(default_factory=lambda: UNSET))
         else:
             fields[name] = (ann, param.default)
 
@@ -242,7 +242,7 @@ def _type_to_str(hint) -> str:
 def _format_param_for_help(name: str, field) -> str:
     """Render one parameter line: `name: type` (required) or `name?: type[=default]`.
 
-    `Field(default_factory=lambda: _UNSET)` defaults Pydantic stores as
+    `Field(default_factory=lambda: UNSET)` defaults Pydantic stores as
     `PydanticUndefined`, not the factory result. We render those (and any
     other factory-defaulted field) as `name?: type` with no `=...` suffix —
     leaking `=PydanticUndefined` into help would be a discovery bug.
@@ -250,7 +250,7 @@ def _format_param_for_help(name: str, field) -> str:
     type_str = _type_to_str(field.annotation)
     if field.is_required():
         return f"{name}: {type_str}"
-    # Factory-defaulted (including `_UNSET`) or sentinel-undefined → render
+    # Factory-defaulted (including `UNSET`) or sentinel-undefined → render
     # with no default. The `?` marker already conveys "may be omitted".
     if field.default_factory is not None or field.default is PydanticUndefined:
         return f"{name}?: {type_str}"
@@ -423,7 +423,7 @@ def _render_group_doc(group_name: str, doc: str, ops: dict) -> str:
 
 
 def _register_tools():
-    """Discover @_op-decorated functions, build Pydantic models, register MCP tools."""
+    """Discover @op-decorated functions, build Pydantic models, register MCP tools."""
     groups: dict[str, tuple] = {}
 
     for name, fn in inspect.getmembers(_tools_module, inspect.isfunction):

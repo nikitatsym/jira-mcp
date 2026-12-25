@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import httpx
 import pytest
-from mcp.types import TextContent
 from pydantic import Field
 
-from jira_mcp import server
-from jira_mcp.registry import _UNSET, Group, _op
-from jira_mcp.server import _build_params_model, _to_pascal, mcp
+from jira_mcp import config, server, tools
+from jira_mcp.client import JiraClient
+from jira_mcp.registry import UNSET, Group, op
+from jira_mcp.server import _build_params_model
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings(monkeypatch):
+    """Every test reads its own env: no settings or client left by another one."""
+    monkeypatch.setattr(config, "_settings", None)
+    monkeypatch.setattr(tools, "_client", None)
 
 
 def pytest_configure(config):
@@ -36,19 +42,19 @@ _TEST_WRITE = Group("test_write", "Synthetic write group (test-only).")
 _TEST_EXECUTE = Group("test_execute", "Synthetic execute group (test-only).")
 
 
-@_op(_TEST_READ)
+@op(_TEST_READ)
 def list_things(owner: str, repo: str):
     """List things in a repository."""
     return {"owner": owner, "repo": repo}
 
 
-@_op(_TEST_READ)
+@op(_TEST_READ)
 def get_thing(thing_id: int):
     """Get a single thing by id."""
     return {"id": thing_id}
 
 
-@_op(_TEST_WRITE)
+@op(_TEST_WRITE)
 def create_thing(
     owner: str,
     name: str,
@@ -67,18 +73,18 @@ def create_thing(
             "archived": archived}
 
 
-@_op(_TEST_WRITE)
+@op(_TEST_WRITE)
 def update_thing(
     thing_id: int,
-    name: str = _UNSET,
-    body: str | None = _UNSET,
-    archived: bool = _UNSET,
+    name: str = UNSET,
+    body: str | None = UNSET,
+    archived: bool = UNSET,
 ):
     """Update an existing thing — every field is optional."""
     return {"id": thing_id, "name": name, "body": body, "archived": archived}
 
 
-@_op(_TEST_EXECUTE)
+@op(_TEST_EXECUTE)
 def transition_thing(thing_id: int, transition_id: str):
     """Trigger a state transition on a thing."""
     return {"id": thing_id, "transition_id": transition_id}
@@ -121,51 +127,6 @@ def synthetic_ops():
     server._all_grouped.update(saved_all)
 
 
-# ── Agent simulator ─────────────────────────────────────────────────────────
-
-
-class AgentSimulator:
-    """Calls registered MCP tools by name with a params dict, parses JSON
-    results when present. Mirrors the LLM-side call shape.
-    """
-
-    def __init__(self):
-        self._tools: dict[str, Any] = {}
-        for tool in mcp._tool_manager._tools.values():
-            self._tools[tool.name] = tool.fn
-        self.call_log: list[dict] = []
-
-    def call(self, tool_name: str, **kwargs):
-        pascal = _to_pascal(tool_name)
-        if pascal in server._all_grouped:
-            group = server._all_grouped[pascal]
-            fn = self._tools[group]
-            result = fn(operation=pascal, params=kwargs)
-        else:
-            fn = self._tools.get(tool_name)
-            if fn is None:
-                raise ValueError(
-                    f"Unknown tool: {tool_name}. "
-                    f"Available: {sorted(self._tools.keys())}"
-                )
-            result = fn(**kwargs)
-        # Registered tools hand the SDK a one-line JSON text block, not a dict.
-        if isinstance(result, TextContent):
-            result = json.loads(result.text)
-        self.call_log.append({"tool": tool_name, "kwargs": kwargs, "result": result})
-        if isinstance(result, str):
-            try:
-                return json.loads(result)
-            except (json.JSONDecodeError, ValueError):
-                return result
-        return result
-
-
-@pytest.fixture
-def agent() -> AgentSimulator:
-    return AgentSimulator()
-
-
 # ── HTTP MockTransport ──────────────────────────────────────────────────────
 
 
@@ -191,14 +152,11 @@ class MockJira:
 
 @pytest.fixture
 def mock_jira(monkeypatch):
-    """Replace the singleton JiraClient with one wired to a MockTransport."""
-    from jira_mcp import client as client_module
-    from jira_mcp import tools as tools_module
-
+    """Wire every JiraClient made in the test to a MockTransport."""
     mock = MockJira()
     transport = httpx.MockTransport(mock.respond)
 
-    real_init = client_module.JiraClient.__init__
+    real_init = JiraClient.__init__
 
     def _mocked_init(self, *args, **kwargs):
         real_init(self, *args, **kwargs)
@@ -208,14 +166,9 @@ def mock_jira(monkeypatch):
             transport=transport,
         )
 
-    monkeypatch.setattr(client_module.JiraClient, "__init__", _mocked_init)
-    monkeypatch.setattr(tools_module, "_client", None)
+    monkeypatch.setattr(JiraClient, "__init__", _mocked_init)
     # Force env so client construction doesn't fail.
     monkeypatch.setenv("JIRA_URL", "https://mock.atlassian.net")
     monkeypatch.setenv("JIRA_EMAIL", "test@example.com")
     monkeypatch.setenv("JIRA_TOKEN", "mock-token")
-    from jira_mcp.config import _reset_settings
-    _reset_settings()
-    yield mock
-    monkeypatch.setattr(tools_module, "_client", None)
-    _reset_settings()
+    return mock

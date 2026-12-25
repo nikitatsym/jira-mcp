@@ -16,10 +16,10 @@ class Group:
 ROOT = Group("root", "")
 
 
-class _Unset:
+class Unset:
     """Sentinel singleton: caller did not pass this field. Distinct from None."""
 
-    _instance: "_Unset | None" = None
+    _instance: "Unset | None" = None
 
     def __new__(cls):
         if cls._instance is None:
@@ -27,7 +27,7 @@ class _Unset:
         return cls._instance
 
     def __repr__(self) -> str:
-        return "_UNSET"
+        return "UNSET"
 
     def __bool__(self) -> bool:
         return False
@@ -36,10 +36,10 @@ class _Unset:
 # Typed as Any so it's accepted as a default for any Annotated[T, ...] param
 # without per-call ignore comments. The class itself stays narrowly typed
 # for isinstance checks.
-_UNSET: Any = _Unset()
+UNSET: Any = Unset()
 
 
-def _op(group: Group):
+def op(group: Group):
     """Mark a function as an MCP tool in the given group."""
 
     def decorator(fn):

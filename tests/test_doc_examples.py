@@ -14,6 +14,7 @@ import inspect
 import json
 
 import pytest
+from mcp.types import TextContent
 
 from jira_mcp import server, tools
 from jira_mcp.registry import Group
@@ -66,8 +67,6 @@ def test_render_group_doc_resolves_meta_and_keeps_generic_form():
 
 
 def test_registered_tools_emit_compact_json():
-    from mcp.types import TextContent
-
     assert all(
         tool.fn_metadata.output_schema is None
         for tool in server.mcp._tool_manager.list_tools()

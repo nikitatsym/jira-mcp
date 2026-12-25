@@ -13,6 +13,7 @@ import pytest
 from pydantic import Field
 
 from jira_mcp import server
+from jira_mcp.registry import UNSET
 from jira_mcp.server import _build_help, _build_params_model
 
 
@@ -183,14 +184,12 @@ class TestHelpSearch:
 
 
 class TestHelpUnsetRendering:
-    """`Field(default_factory=lambda: _UNSET)` must NOT leak
+    """`Field(default_factory=lambda: UNSET)` must NOT leak
     `=PydanticUndefined` into help output.
     """
 
     def test_unset_default_renders_as_optional_no_default(self):
-        from jira_mcp.registry import _UNSET
-
-        def fn_with_unset(owner: str, assignee: str = _UNSET):
+        def fn_with_unset(owner: str, assignee: str = UNSET):
             """Op with a sentinel-defaulted optional param."""
 
         _seed({"g_write": {"FnWithUnset": fn_with_unset}})

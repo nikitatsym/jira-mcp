@@ -1,30 +1,29 @@
-"""Unit tests for `_UNSET` plumbing — registry sentinel + end-to-end through
-`_build_params_model` + `_coerce_call`. `_body()` lands in PR2 with a
-companion test file.
+"""Unit tests for `UNSET` plumbing — registry sentinel + end-to-end through
+`_build_params_model` + `_coerce_call`.
 """
 
 from __future__ import annotations
 
 import json
 
-from jira_mcp.registry import _UNSET, _Unset
+from jira_mcp.registry import UNSET, Unset
 from jira_mcp.server import _build_params_model, _coerce_call
 
 
 class TestUnsetSingleton:
     def test_singleton_identity(self):
-        assert _Unset() is _UNSET
-        assert _Unset() is _Unset()
+        assert Unset() is UNSET
+        assert Unset() is Unset()
 
     def test_falsy(self):
-        assert not bool(_UNSET)
+        assert not bool(UNSET)
 
     def test_repr(self):
-        assert repr(_UNSET) == "_UNSET"
+        assert repr(UNSET) == "UNSET"
 
 
 class TestUnsetThroughParamsModel:
-    """A Pydantic model built from a `default = _UNSET` signature preserves
+    """A Pydantic model built from a `default = UNSET` signature preserves
     omission through `model_dump(exclude_unset=True)`.
     """
 
@@ -33,16 +32,16 @@ class TestUnsetThroughParamsModel:
         return fn
 
     def test_omitted_means_unset_at_call_site(self):
-        def fn(issue_key: str, assignee: str = _UNSET):
+        def fn(issue_key: str, assignee: str = UNSET):
             """Test."""
             return assignee
 
         self._wired(fn)
-        # Caller omits the field → fn sees its own _UNSET default.
-        assert _coerce_call(fn, {"issue_key": "STS-1"}, "Fn") is _UNSET
+        # Caller omits the field → fn sees its own UNSET default.
+        assert _coerce_call(fn, {"issue_key": "STS-1"}, "Fn") is UNSET
 
     def test_explicit_value_passes_through(self):
-        def fn(issue_key: str, assignee: str = _UNSET):
+        def fn(issue_key: str, assignee: str = UNSET):
             """Test."""
             return assignee
 
@@ -52,10 +51,10 @@ class TestUnsetThroughParamsModel:
         ) == "ari"
 
     def test_help_does_not_leak_pydantic_undefined(self):
-        """JSON Schema must not carry PydanticUndefined for `_UNSET`-defaulted
+        """JSON Schema must not carry PydanticUndefined for `UNSET`-defaulted
         fields — leaking it would be a discovery bug for agents.
         """
-        def fn(issue_key: str, assignee: str = _UNSET):
+        def fn(issue_key: str, assignee: str = UNSET):
             """Test."""
 
         model = _build_params_model(fn)

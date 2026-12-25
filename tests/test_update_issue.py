@@ -11,8 +11,6 @@ from jira_mcp.tools import update_issue
 @pytest.fixture(autouse=True)
 def _disable_brief(monkeypatch):
     monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "0")
-    from jira_mcp.config import _reset_settings
-    _reset_settings()
 
 
 def _put_returns_issuebean(fields_returned: dict):

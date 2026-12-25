@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from jira_mcp import config, tools
+
 REQUIRED_ENV = ["JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_TEST_PROJECT"]
 
 
@@ -43,13 +45,10 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def client():
-    from jira_mcp import tools as tools_module
-    from jira_mcp.config import _reset_settings
-
-    _reset_settings()
-    tools_module._client = None
+    config._settings = None
+    tools._client = None
     yield
-    tools_module._client = None
+    tools._client = None
 
 
 @pytest.fixture(scope="module")
