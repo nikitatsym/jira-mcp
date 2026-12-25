@@ -106,25 +106,24 @@ SYNTHETIC_OPS: dict[str, dict[str, Any]] = {
 
 
 @pytest.fixture
-def synthetic_ops():
-    """Install the synthetic ops into server._group_ops/_all_grouped for the
-    duration of a test, then restore whatever was there (real registration).
-    """
-    saved_ops = dict(server._group_ops)
-    saved_all = dict(server._all_grouped)
-    server._group_ops.clear()
-    server._all_grouped.clear()
-    for group_name, ops in SYNTHETIC_OPS.items():
-        server._group_ops[group_name] = {}
-        for pascal, fn in ops.items():
-            fn._params_model = _build_params_model(fn)
-            server._group_ops[group_name][pascal] = fn
-            server._all_grouped[pascal] = group_name
-    yield SYNTHETIC_OPS
-    server._group_ops.clear()
-    server._all_grouped.clear()
-    server._group_ops.update(saved_ops)
-    server._all_grouped.update(saved_all)
+def install_ops(monkeypatch):
+    """Put `{group: {OpName: fn}}` in place of the real registry until the test ends."""
+
+    def install(groups: dict[str, dict[str, Any]]) -> None:
+        for ops in groups.values():
+            for fn in ops.values():
+                fn._params_model = _build_params_model(fn)
+        monkeypatch.setattr(server, "_group_ops", groups)
+        monkeypatch.setattr(
+            server, "_all_grouped", {name: group for group, ops in groups.items() for name in ops}
+        )
+
+    return install
+
+
+@pytest.fixture
+def synthetic_ops(install_ops):
+    install_ops(SYNTHETIC_OPS)
 
 
 # ── HTTP MockTransport ──────────────────────────────────────────────────────

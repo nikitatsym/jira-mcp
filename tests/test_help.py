@@ -9,37 +9,10 @@ from __future__ import annotations
 
 from typing import Annotated
 
-import pytest
 from pydantic import Field
 
-from jira_mcp import server
 from jira_mcp.registry import UNSET
-from jira_mcp.server import _build_help, _build_params_model
-
-
-@pytest.fixture(autouse=True)
-def _isolate_state():
-    """Snapshot and restore module-level help state so tests don't leak."""
-    saved_ops = dict(server._group_ops)
-    saved_all = dict(server._all_grouped)
-    server._group_ops.clear()
-    server._all_grouped.clear()
-    yield
-    server._group_ops.clear()
-    server._all_grouped.clear()
-    server._group_ops.update(saved_ops)
-    server._all_grouped.update(saved_all)
-
-
-def _seed(group_to_fns: dict[str, dict]) -> None:
-    """Install ops into the help registry, building Pydantic models on the fly."""
-    for group_name, fns in group_to_fns.items():
-        server._group_ops[group_name] = {}
-        for pascal, fn in fns.items():
-            fn._params_model = _build_params_model(fn)
-            server._group_ops[group_name][pascal] = fn
-            server._all_grouped[pascal] = group_name
-
+from jira_mcp.server import _build_help
 
 # ── Shape-rendering fixtures (the four spec forms) ──────────────────────────
 
@@ -82,13 +55,13 @@ def search_bravo(owner: str):
 
 
 class TestHelpFlat:
-    def test_full_listing_no_args(self):
-        _seed({"g_read": {"RequiredOnly": required_only}})
+    def test_full_listing_no_args(self, install_ops):
+        install_ops({"g_read": {"RequiredOnly": required_only}})
         out = _build_help("g_read")
         assert "1 operations available" in out
         assert "RequiredOnly(owner: str) — T — required." in out
 
-    def test_help_shows_docstring_body(self):
+    def test_help_shows_docstring_body(self, install_ops):
         def fn(owner: str):
             """Head line.
 
@@ -96,14 +69,14 @@ class TestHelpFlat:
             Body line two.
             """
 
-        _seed({"g_read": {"Fn": fn}})
+        install_ops({"g_read": {"Fn": fn}})
         out = _build_help("g_read")
         assert "Fn(owner: str) — Head line." in out
         assert "    Body line one." in out
         assert "    Body line two." in out
 
-    def test_help_shows_per_param_description(self):
-        _seed({"g_write": {"WithDescription": with_description}})
+    def test_help_shows_per_param_description(self, install_ops):
+        install_ops({"g_write": {"WithDescription": with_description}})
         out = _build_help("g_write")
         assert "    body: Body markdown." in out
 
@@ -111,29 +84,29 @@ class TestHelpFlat:
 class TestHelpShapeRenderings:
     """The four forms from the v2 spec, exercised individually."""
 
-    def test_required_t(self):
-        _seed({"g": {"RequiredOnly": required_only}})
+    def test_required_t(self, install_ops):
+        install_ops({"g": {"RequiredOnly": required_only}})
         out = _build_help("g")
         # `T` — no `?`, no default.
         assert "owner: str" in out
         assert "owner?:" not in out
 
-    def test_optional_t_with_default(self):
-        _seed({"g": {"OptionalDefault": optional_default}})
+    def test_optional_t_with_default(self, install_ops):
+        install_ops({"g": {"OptionalDefault": optional_default}})
         out = _build_help("g")
         # `T?` — with `?` and non-None default rendered.
         assert "page?: int=1" in out
 
-    def test_nullable_required(self):
-        _seed({"g": {"NullableRequired": nullable_required}})
+    def test_nullable_required(self, install_ops):
+        install_ops({"g": {"NullableRequired": nullable_required}})
         out = _build_help("g")
         # `T | None` (required) — no `?`, Optional unwrapped to bare type
         # in renderer. Required-ness preserved.
         assert "assignee: str" in out
         assert "assignee?:" not in out
 
-    def test_optional_nullable(self):
-        _seed({"g": {"OptionalNullable": optional_nullable}})
+    def test_optional_nullable(self, install_ops):
+        install_ops({"g": {"OptionalNullable": optional_nullable}})
         out = _build_help("g")
         # `T? | None` — `?` plus None default rendered cleanly (no `=None`,
         # per the v2.5 convention).
@@ -143,8 +116,8 @@ class TestHelpShapeRenderings:
 
 
 class TestHelpSearch:
-    def test_search_filters_in_local_group(self):
-        _seed({
+    def test_search_filters_in_local_group(self, install_ops):
+        install_ops({
             "g_read": {
                 "SearchAlpha": search_alpha,
                 "SearchBravo": search_bravo,
@@ -155,24 +128,24 @@ class TestHelpSearch:
         assert "SearchBravo" not in out
         assert "1 of 2 operations" in out
 
-    def test_search_case_insensitive(self):
-        _seed({"g_read": {"SearchAlpha": search_alpha}})
+    def test_search_case_insensitive(self, install_ops):
+        install_ops({"g_read": {"SearchAlpha": search_alpha}})
         out = _build_help("g_read", search="ALPHA")
         assert "SearchAlpha" in out
 
-    def test_search_matches_docstring(self):
-        _seed({"g_read": {"SearchAlpha": search_alpha}})
+    def test_search_matches_docstring(self, install_ops):
+        install_ops({"g_read": {"SearchAlpha": search_alpha}})
         # 'entities' is in the docstring, not the name.
         out = _build_help("g_read", search="entit")
         assert "SearchAlpha" in out
 
-    def test_search_no_match(self):
-        _seed({"g_read": {"SearchAlpha": search_alpha}})
+    def test_search_no_match(self, install_ops):
+        install_ops({"g_read": {"SearchAlpha": search_alpha}})
         out = _build_help("g_read", search="qwerty")
         assert "No ops in g_read matching 'qwerty'" in out
 
-    def test_search_cross_group_hint(self):
-        _seed({
+    def test_search_cross_group_hint(self, install_ops):
+        install_ops({
             "g_read": {"SearchAlpha": search_alpha},
             "g_write": {"SearchBravo": search_bravo},
         })
@@ -188,11 +161,11 @@ class TestHelpUnsetRendering:
     `=PydanticUndefined` into help output.
     """
 
-    def test_unset_default_renders_as_optional_no_default(self):
+    def test_unset_default_renders_as_optional_no_default(self, install_ops):
         def fn_with_unset(owner: str, assignee: str = UNSET):
             """Op with a sentinel-defaulted optional param."""
 
-        _seed({"g_write": {"FnWithUnset": fn_with_unset}})
+        install_ops({"g_write": {"FnWithUnset": fn_with_unset}})
         out = _build_help("g_write")
         assert "assignee?: str" in out
         assert "PydanticUndefined" not in out

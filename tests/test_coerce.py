@@ -101,14 +101,11 @@ class TestExtraForbid:
             return a
 
         model = _build_params_model(fn)
-        try:
+        with pytest.raises(ValidationError) as exc:
             model.model_validate({"a": 1, "parent_key": "STS-238"})
-        except ValidationError as e:
-            msg = _format_validation_error(e, "Fn")
-            assert "parent_key" in msg
-            assert "Extra inputs are not permitted" in msg
-        else:
-            pytest.fail("expected ValidationError")
+        msg = _format_validation_error(exc.value, "Fn")
+        assert "parent_key" in msg
+        assert "Extra inputs are not permitted" in msg
 
 
 class TestMissingRequired:

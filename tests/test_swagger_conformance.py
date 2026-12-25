@@ -153,8 +153,9 @@ class _OpExtractor:
 
     def __init__(self, fn: Callable[..., Any]) -> None:
         self.params = list(inspect.signature(fn).parameters)
-        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
-        self.stmts: list[ast.stmt] = tree.body[0].body  # type: ignore[attr-defined]
+        definition = ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
+        assert isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef))
+        self.stmts: list[ast.stmt] = definition.body
         self.blocked: str | None = None
         self.clients = self._bound_clients()
 
@@ -470,46 +471,31 @@ class _Spec:
         key = (path, method.upper())
         self.endpoints[key] = frozenset(query)
         self.query_enums[key] = enums
-        self.bodies[key] = self._body_kinds(operation.get("requestBody"), schemas)
-        self.required_bodies[key] = self._required_body_kinds(
-            operation.get("requestBody"), schemas
+        # A name is writable if any media type of its kind takes it, and
+        # required only if all of them require it.
+        body = operation.get("requestBody")
+        self.bodies[key] = self._by_kind(body, schemas, self._properties, set.union)
+        self.required_bodies[key] = self._by_kind(
+            body, schemas, self._required_properties, set.intersection
         )
 
-    def _body_kinds(
-        self, request_body: Any, schemas: dict[str, Any]
+    def _by_kind(
+        self,
+        request_body: Any,
+        schemas: dict[str, Any],
+        names_of: Callable[[Any, dict[str, Any]], set[str] | None],
+        combine: Callable[[set[str], set[str]], set[str]],
     ) -> dict[str, frozenset[str] | None]:
+        """Names per payload kind; None once any media type of the kind is unnamed."""
         kinds: dict[str, set[str] | None] = {}
         if isinstance(request_body, dict):
             for media_type, media in (request_body.get("content") or {}).items():
                 kind = _media_kind(media_type)
                 if kind is None:
                     continue
-                names = self._properties((media or {}).get("schema"), schemas)
-                if kind not in kinds:
-                    kinds[kind] = names
-                elif names is None or kinds[kind] is None:
-                    kinds[kind] = None
-                else:
-                    kinds[kind] = kinds[kind] | names
-        return {kind: _freeze(names) for kind, names in kinds.items()}
-
-    def _required_body_kinds(
-        self, request_body: Any, schemas: dict[str, Any]
-    ) -> dict[str, frozenset[str] | None]:
-        """Properties every accepted media schema requires, by payload kind."""
-        kinds: dict[str, set[str] | None] = {}
-        if isinstance(request_body, dict):
-            for media_type, media in (request_body.get("content") or {}).items():
-                kind = _media_kind(media_type)
-                if kind is None:
-                    continue
-                required = self._required_properties((media or {}).get("schema"), schemas)
-                if kind not in kinds:
-                    kinds[kind] = required
-                elif required is None or kinds[kind] is None:
-                    kinds[kind] = None
-                else:
-                    kinds[kind] &= required
+                names = names_of((media or {}).get("schema"), schemas)
+                known = kinds.get(kind, names)
+                kinds[kind] = None if names is None or known is None else combine(known, names)
         return {kind: _freeze(names) for kind, names in kinds.items()}
 
     def _required_properties(
