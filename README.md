@@ -53,7 +53,7 @@ Call any group with `operation="help"` to list operations and their typed signat
 
 **`parent_key` vs Epic Link customfield.** Team-managed (next-gen) projects accept `parent_key="STS-1"` and turn it into `fields.parent={"key": "STS-1"}`. Company-managed (classic) projects with Epic Link enabled require `custom_fields={"customfield_NNNNN": "STS-1"}` where `NNNNN` is the Epic Link field id (varies per site — see `jira_read.ListFields`). `parent_key` will not error in this case but the link won't be drawn either; the brief idea is to use `custom_fields` when working with classic projects.
 
-**ADF.** `description`, `environment`, and comment bodies are converted from plain text to Atlassian Document Format. **No markdown is rendered** — `*bold*` stays literal. Roundtrip is lossy (the `body` returned by Jira is normalized ADF, not your input text), so `_verify_top_level` skips `body` from the verify pass.
+**ADF.** `description`, `environment`, and comment bodies are converted from plain text to Atlassian Document Format. **No markdown is rendered** — `*bold*` stays literal. Roundtrip is lossy (the `body` returned by Jira is normalized ADF, not your input text), so the verify pass does not compare a comment's `body`.
 
 **accountId vs username/email.** Jira Cloud accepts only `accountId` (e.g. `5e9c3a99...`) for `assignee`/`reporter`/etc. Email or username will be silently rewritten or rejected. Look up accountIds with `jira_read.SearchUsers`.
 

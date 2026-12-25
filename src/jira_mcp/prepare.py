@@ -219,29 +219,18 @@ def verify_response(
             )
 
 
-def _verify_top_level(
-    sent: dict,
-    received: dict | None,
-    *,
-    skip: frozenset[str] | set[str] = frozenset(),
-) -> None:
-    """Like verify_response but flat — for comment endpoints (no fields wrapper)."""
-    if not sent:
-        return
+def verify_comment(received: dict | None, visibility: Any) -> None:
+    """Raise unless the answer to a comment write is a comment that kept `visibility`."""
     if not received or not isinstance(received, dict):
         raise ValueError(
-            "Verify-writes: write succeeded but response body was empty or "
-            "non-dict. Likely cause: the helper was called with a 204/None "
-            "response. Re-check the call site."
+            "Verify-writes: write succeeded but the response was empty or "
+            "non-dict. The comment may or may not have been saved: re-read "
+            "the comments of the issue."
         )
-    skip_set = set(skip)
-    for key in sent:
-        if key in skip_set:
-            continue
-        if key not in received:
-            raise ValueError(
-                f"API silently dropped {key!r}. Resource was "
-                "created/updated but the field was ignored. Common "
-                "causes: permission missing, value format wrong, screen "
-                "scheme rejected the field."
-            )
+    if visibility is not UNSET and "visibility" not in received:
+        raise ValueError(
+            "API silently dropped 'visibility'. The comment was saved without "
+            "the restriction, so everyone who sees the issue can read it. "
+            "Delete the comment or restrict it again; check that the role or "
+            "group exists and that you belong to it."
+        )

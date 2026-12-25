@@ -1,10 +1,10 @@
-"""Unit tests for verify_response and _verify_top_level."""
+"""Unit tests for verify_response."""
 
 from __future__ import annotations
 
 import pytest
 
-from jira_mcp.prepare import _verify_top_level, verify_response
+from jira_mcp.prepare import verify_response
 
 
 class TestVerifyResponseHappyPath:
@@ -59,33 +59,3 @@ class TestVerifyResponseFailures:
     def test_empty_fields_raises(self):
         with pytest.raises(ValueError):
             verify_response({"summary": "x"}, {"fields": {}})
-
-
-class TestVerifyTopLevel:
-    def test_happy(self):
-        _verify_top_level(
-            {"body": "x", "visibility": {"type": "role"}},
-            {"id": "1", "body": "x", "visibility": {"type": "role"}},
-        )
-
-    def test_skip_body(self):
-        _verify_top_level(
-            {"body": "plain text", "visibility": {"type": "role"}},
-            {"id": "1", "body": {"adf": "..."}, "visibility": {"type": "role"}},
-            skip={"body"},
-        )
-
-    def test_silent_drop_visibility(self):
-        with pytest.raises(ValueError) as exc:
-            _verify_top_level(
-                {"visibility": {"type": "role"}},
-                {"id": "1"},
-            )
-        assert "visibility" in str(exc.value)
-
-    def test_empty_sent_is_noop(self):
-        _verify_top_level({}, None)
-
-    def test_none_received_raises(self):
-        with pytest.raises(ValueError):
-            _verify_top_level({"body": "x"}, None)

@@ -12,13 +12,13 @@ from pydantic import Field
 
 from .client import JiraClient
 from .prepare import (
-    _verify_top_level,
     adf_to_text,
     build_payload,
     ok,
     prepare_issue_fields,
     text_to_adf,
     validate_brief,
+    verify_comment,
     verify_response,
 )
 from .registry import ROOT, UNSET, Group, op
@@ -677,16 +677,14 @@ def add_comment(
 ):
     """Add a comment. Body is plain text (converted to ADF)."""
     payload: dict[str, Any] = {"body": text_to_adf(body)}
-    sent_for_verify: dict = {"body": body}
     if visibility is not UNSET:
         payload["visibility"] = visibility
-        sent_for_verify["visibility"] = visibility
     received = get_client().post(
         f"/rest/api/3/issue/{issue_key}/comment",
         json=payload,
     )
-    _verify_top_level(sent_for_verify, received, skip={"body"})
-    return ok(received)
+    verify_comment(received, visibility)
+    return received
 
 
 @op(jira_write)
@@ -701,16 +699,14 @@ def update_comment(
 ):
     """Update an existing comment. Body is plain text (converted to ADF)."""
     payload: dict[str, Any] = {"body": text_to_adf(body)}
-    sent_for_verify: dict = {"body": body}
     if visibility is not UNSET:
         payload["visibility"] = visibility
-        sent_for_verify["visibility"] = visibility
     received = get_client().put(
         f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
         json=payload,
     )
-    _verify_top_level(sent_for_verify, received, skip={"body"})
-    return ok(received)
+    verify_comment(received, visibility)
+    return received
 
 
 @op(jira_write)
