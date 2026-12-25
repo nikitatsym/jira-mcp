@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from jira_mcp.client import APIError
 from jira_mcp.tools import update_issue
 
 
@@ -61,6 +62,13 @@ class TestReturnIssueTrue:
         with pytest.raises(ValueError) as exc:
             update_issue(issue_key="MCPT-1", summary="new")
         assert "summary" in str(exc.value)
+
+    def test_refused_value_raises(self, mock_jira):
+        reason = {"errors": {"priority": "The priority selected is invalid."}}
+        mock_jira.handler(lambda _request: httpx.Response(400, json=reason))
+        with pytest.raises(APIError) as exc:
+            update_issue(issue_key="MCPT-1", priority="No such")
+        assert exc.value.body == reason
 
     def test_no_fields_to_update_skips_call(self, mock_jira):
         out = update_issue(issue_key="MCPT-1")

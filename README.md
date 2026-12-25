@@ -71,15 +71,15 @@ A call that fails (wrong parameters, an unreadable file, an error from Jira, no 
 
 ## Development
 
-Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (no network); integration tests are gated on env vars.
+Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (no network). Integration tests create, change and delete issues in the sandbox project, so they run only on request, and fail if the sandbox is not configured.
 
 `tests/test_swagger_conformance.py` reads every registered op off its own AST and asserts method, path, query-param names and top-level body-field names against Atlassian's published OpenAPI documents, vendored gzipped under `tests/specs/`. It needs neither network nor credentials; its module docstring carries the refresh commands for the vendored copies.
 
 ```bash
 uv sync
 npm run test               # unit tests, no network
-npm run jira:bootstrap     # verify tests/.env against your sandbox
+npm run jira:bootstrap     # verify the sandbox: creates and deletes one issue
 npm run test:integration   # end-to-end against real Jira
 ```
 
-`tests/.env` (gitignored) must contain `JIRA_URL`/`JIRA_EMAIL`/`JIRA_TOKEN`/`JIRA_TEST_PROJECT`. CI runs the integration job against the same secrets when set on the repo.
+`tests/.env` (gitignored) or the environment, which wins, must contain `JIRA_URL`/`JIRA_EMAIL`/`JIRA_TOKEN`/`JIRA_TEST_PROJECT`. CI runs the integration job against the same secrets when set on the repo.

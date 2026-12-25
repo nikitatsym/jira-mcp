@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Verify Jira sandbox access for integration tests.
 
-Reads tests/.env (or falls back to the process env), confirms auth, checks
-the configured test project exists and allows create+delete of a draft
-issue. Does NOT create the project — Jira Cloud project creation needs
+Takes the sandbox from the process env, then from tests/.env, confirms auth,
+checks that the configured test project exists and allows create+delete of a
+draft issue. Does NOT create the project - Jira Cloud project creation needs
 admin rights and a tenant-specific templateKey, see README.
 """
 
@@ -13,78 +13,82 @@ import os
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-ENV_FILE = REPO / "tests" / ".env"
+from jira_mcp.client import APIError, JiraClient
+from jira_mcp.config import Settings
+
+ENV_FILE = Path(__file__).resolve().parents[1] / "tests" / ".env"
+REQUIRED = ("JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_TEST_PROJECT")
 
 
-def _load_env() -> None:
-    if not ENV_FILE.exists():
-        return
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip())
-
-
-def main() -> int:
-    _load_env()
-    required = ["JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_TEST_PROJECT"]
-    missing = [k for k in required if not os.environ.get(k)]
+def sandbox_env() -> dict[str, str]:
+    """The REQUIRED variables; the process env wins over tests/.env."""
+    values: dict[str, str] = {}
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            key, assigned, value = line.partition("=")
+            if assigned and not key.lstrip().startswith("#"):
+                values[key.strip()] = value.strip()
+    values |= os.environ
+    missing = [key for key in REQUIRED if not values.get(key)]
     if missing:
-        print(f"ERROR: missing env vars: {missing}", file=sys.stderr)
-        print(f"  edit {ENV_FILE} or export them in your shell", file=sys.stderr)
-        return 1
+        raise RuntimeError(f"missing {', '.join(missing)}: edit {ENV_FILE} or export them")
+    return {key: values[key] for key in REQUIRED}
 
-    sys.path.insert(0, str(REPO / "src"))
-    from jira_mcp.client import APIError, JiraClient
 
-    project_key = os.environ["JIRA_TEST_PROJECT"]
-    c = JiraClient()
+def main() -> None:
+    try:
+        env = sandbox_env()
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    project_key = env["JIRA_TEST_PROJECT"]
+    client = JiraClient(
+        settings=Settings(
+            jira_url=env["JIRA_URL"], jira_email=env["JIRA_EMAIL"], jira_token=env["JIRA_TOKEN"]
+        )
+    )
 
     try:
-        me = c.get("/rest/api/3/myself")
-    except APIError as e:
-        print(f"ERROR: auth check failed: {e}", file=sys.stderr)
-        return 2
-    print(f"auth ok: {me.get('emailAddress')} / {me.get('displayName')}")
+        client.check()
+    except APIError as exc:
+        print(f"ERROR: auth check failed: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    print("auth ok")
 
     try:
-        p = c.get(f"/rest/api/3/project/{project_key}")
-    except APIError as e:
-        print(f"ERROR: project '{project_key}' not accessible: {e}", file=sys.stderr)
+        project = client.get(f"/rest/api/3/project/{project_key}")
+    except APIError as exc:
+        print(f"ERROR: project '{project_key}' not accessible: {exc}", file=sys.stderr)
         print(
-            "  Create it manually in the Jira UI (any Kanban template), "
-            "then re-run.",
+            "  Create it manually in the Jira UI (any Kanban template), then re-run.",
             file=sys.stderr,
         )
-        return 3
-    issue_types = [t["name"] for t in p.get("issueTypes", [])]
-    print(f"project ok: {p['key']} - {p['name']} (types: {issue_types})")
+        raise SystemExit(3) from exc
+    issue_types = [t["name"] for t in project.get("issueTypes", [])]
+    print(f"project ok: {project['key']} - {project['name']} (types: {issue_types})")
 
-    draft_type = "Task" if "Task" in issue_types else issue_types[0]
+    fields = {
+        "project": {"key": project_key},
+        "issuetype": {"name": "Task" if "Task" in issue_types else issue_types[0]},
+        "summary": "bootstrap probe (auto-deleted)",
+    }
     try:
-        draft = c.post(
-            "/rest/api/3/issue",
-            json={
-                "fields": {
-                    "project": {"key": project_key},
-                    "issuetype": {"name": draft_type},
-                    "summary": "bootstrap probe (auto-deleted)",
-                },
-            },
-        )
-        c.delete(f"/rest/api/3/issue/{draft['key']}")
-        print(f"crud ok: created+deleted {draft['key']}")
-    except APIError as e:
-        print(f"ERROR: cannot create+delete issue: {e}", file=sys.stderr)
-        return 4
+        probe = client.post("/rest/api/3/issue", json={"fields": fields})["key"]
+    except APIError as exc:
+        print(f"ERROR: cannot create an issue: {exc}", file=sys.stderr)
+        raise SystemExit(4) from exc
+    # Before the deletion, so that the key is known however the deletion fails.
+    print(f"created {probe}")
+    try:
+        client.delete(f"/rest/api/3/issue/{probe}")
+    except APIError as exc:
+        print(f"ERROR: cannot delete {probe}, delete it by hand: {exc}", file=sys.stderr)
+        raise SystemExit(4) from exc
+    print(f"deleted {probe}")
 
     print("\nready for integration tests:")
     print("  npm run test:integration   # or: uv run pytest tests/ -m integration")
-    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

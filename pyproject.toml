@@ -26,6 +26,11 @@ dev = [
     "ruff==0.16.0",
 ]
 
+[tool.pytest.ini_options]
+# The integration tests write to a live Jira, so they run only on request: -m integration.
+addopts = "-m 'not integration'"
+pythonpath = ["scripts"]
+
 [tool.ruff]
 line-length = 100
 
