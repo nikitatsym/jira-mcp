@@ -46,6 +46,7 @@ class JiraClient:
         self._base = (base_url or s.jira_url).rstrip("/")
         self._email = email or s.jira_email
         self._token = token or s.jira_token
+        self.brief_max = s.mcp_jira_brief_max
         creds = base64.b64encode(f"{self._email}:{self._token}".encode()).decode()
         # No default Content-Type — httpx sets it per request based on json=/files=/data=.
         # A default 'application/json' would force multipart upload to fail with 415.

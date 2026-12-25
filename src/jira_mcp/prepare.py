@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .config import get_settings
 from .registry import UNSET
 
 _BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
@@ -22,9 +21,8 @@ def _extract_brief(text: str | None) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def validate_brief(text: str | None) -> None:
-    """Raise if MCP_JIRA_BRIEF_MAX>0 and text lacks/exceeds <brief>...</brief>."""
-    brief_max = get_settings().mcp_jira_brief_max
+def validate_brief(text: str | None, brief_max: int) -> None:
+    """Raise if brief_max>0 and text lacks/exceeds <brief>...</brief>."""
     if brief_max == 0:
         return
     if not text or not _BRIEF_RE.search(text):

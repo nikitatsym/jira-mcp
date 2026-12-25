@@ -88,6 +88,8 @@ _CLIENT_VERBS = {
     "put": "PUT",
     "delete": "DELETE",
 }
+# Client attributes that are plain data: reading one makes no call.
+_CLIENT_DATA = frozenset({"brief_max"})
 # Client kwarg carrying a named body -> the media kind it lands in.
 _BODY_KWARGS = {"json": "json", "files": "form"}
 _NO_PAYLOAD_KWARGS = frozenset({"headers"})
@@ -177,7 +179,7 @@ class _OpExtractor:
             elif isinstance(fn, ast.Name):
                 self._check_helper(fn.id)
         for attribute in attributes:
-            if id(attribute) not in called:
+            if id(attribute) not in called and attribute.attr not in _CLIENT_DATA:
                 self._block(f"client method {attribute.attr!r} is passed around, not called here")
         self._check_bound_clients(reached)
         return [] if self.blocked else found

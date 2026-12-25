@@ -538,7 +538,7 @@ def create_issue(
 ):
     """Create a new issue. Description/environment are plain text (converted to ADF)."""
     if description is not UNSET and isinstance(description, str):
-        validate_brief(description)
+        validate_brief(description, get_client().brief_max)
 
     local_vars = dict(locals())
     sent = build_payload(
@@ -637,7 +637,7 @@ def update_issue(
             "(issue_key, transition_id, resolution=...) instead."
         )
     if description is not UNSET and isinstance(description, str):
-        validate_brief(description)
+        validate_brief(description, get_client().brief_max)
 
     local_vars = dict(locals())
     sent = build_payload(
