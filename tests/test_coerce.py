@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from jira_mcp.server import _build_params_model, _coerce_call, _format_validation_error
+from jira_mcp.server import _build_params_model, _coerce_call, _validate
 
 
 class TestStringBoolCoercion:
@@ -101,11 +101,13 @@ class TestExtraForbid:
             return a
 
         model = _build_params_model(fn)
-        with pytest.raises(ValidationError) as exc:
-            model.model_validate({"a": 1, "parent_key": "STS-238"})
-        msg = _format_validation_error(exc.value, "Fn")
-        assert "parent_key" in msg
-        assert "Extra inputs are not permitted" in msg
+        with pytest.raises(ValueError) as exc:
+            _validate(model, {"a": 1, "parent_key": "STS-238"}, "Fn", "Read the schema.")
+        assert str(exc.value) == (
+            "Invalid params for Fn:\n"
+            "  - parent_key: Extra inputs are not permitted\n"
+            "Read the schema."
+        )
 
 
 class TestMissingRequired:
@@ -126,7 +128,7 @@ class TestMissingRequired:
 
 
 class TestTypeMismatch:
-    """Wrong-type values produce a field-level message naming the bad value."""
+    """Wrong-type values produce a field-level message pointing at the bad item."""
 
     def test_wrong_type(self):
         def fn(labels: list[int]):

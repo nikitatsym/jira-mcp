@@ -40,6 +40,8 @@ The package can also be imported: `mcp`, `Settings`, the client class, and `clie
 
 Call any group with `operation="help"` to list operations and their typed signatures; `operation="schema"` returns JSON Schema for one op (`params={"op": "OpName"}`).
 
+A call that fails (wrong parameters, an unreadable file, an error from Jira, no connection) returns a failed tool result (`isError`) with the reason in its text. Credentials and URL queries are cut out of that text.
+
 ## Environment
 
 | Var | Required | Default | Purpose |

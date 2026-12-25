@@ -20,6 +20,19 @@ class APIError(Exception):
         super().__init__(f"{method} {path} -> {status}: {body}")
 
 
+def _check_error(r: httpx.Response) -> None:
+    if r.status_code < 400:
+        return
+    # r.json() decodes bytes, so a non-UTF-8 body raises UnicodeDecodeError,
+    # not JSONDecodeError. ValueError covers both.
+    try:
+        body = r.json()
+    except ValueError:
+        # no-report: parse fallback for a non-JSON error body; the HTTP error raises below
+        body = r.text
+    raise APIError(r.status_code, r.request.method, str(r.url), body)
+
+
 class JiraClient:
     def __init__(
         self,
@@ -63,14 +76,7 @@ class JiraClient:
                 level, "%s %s %d %dms",
                 r.request.method, r.request.url.path, status, duration_ms,
             )
-        if r.status_code >= 400:
-            try:
-                body = r.json()
-            # r.json() decodes bytes, so a non-UTF-8 or truncated body raises
-            # UnicodeDecodeError, not just JSONDecodeError.
-            except Exception:  # noqa: BLE001 - any error body degrades to r.text
-                body = r.text
-            raise APIError(r.status_code, r.request.method, str(r.url), body)
+        _check_error(r)
         if r.status_code == 204 or not r.content:
             return None
         return r.json()
@@ -117,17 +123,10 @@ class JiraClient:
             else logging.INFO
         )
         _log.log(level, "GET %s %d %dms", r.request.url.path, status, duration_ms)
-        if status >= 400:
-            try:
-                body = r.json()
-            # same UnicodeDecodeError-vs-JSONDecodeError gotcha as _handle above
-            except Exception:  # noqa: BLE001 - any error body degrades to r.text
-                body = r.text
-            raise APIError(status, r.request.method, str(r.url), body)
+        _check_error(r)
         if r.is_redirect:
             redirect_url = r.headers.get("location")
             if redirect_url:
                 r = httpx.get(redirect_url, timeout=60.0)
-                if r.status_code >= 400:
-                    raise APIError(r.status_code, "GET", redirect_url, r.text)
+                _check_error(r)
         return r

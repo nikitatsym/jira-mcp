@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import re
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 import pydantic_core
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ContentBlock, TextContent
 from pydantic import (
     BaseModel,
@@ -60,10 +62,12 @@ def _redact_error_text(value: object) -> str:
             try:
                 port = parts.port
             except ValueError:
+                # no-report: an out-of-range port is scrub input, dropping it is the redaction
                 port = None
             netloc = f"{host}:{port}" if port is not None else host
             return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
         except ValueError:
+            # no-report: an unparsable URL is scrub input, reporting it re-emits the secret
             return "<redacted-url>"
 
     text = _URL_RE.sub(_redact_url, text)
@@ -72,22 +76,35 @@ def _redact_error_text(value: object) -> str:
     return _SECRET_VALUE_RE.sub(r"\1<redacted>", text)
 
 
-def _error_result(exc: ValueError | APIError | httpx.RequestError) -> dict[str, str]:
+def _error_text(exc: Exception) -> str:
     if isinstance(exc, httpx.RequestError):
         try:
             request = exc.request
         except RuntimeError:
+            # no-report: httpx raises when a RequestError has no request, absence is normal
             request = None
         method = request.method if request is not None else "REQUEST"
         path = request.url.path if request is not None else "<unknown path>"
         cause = _redact_error_text(exc) or "request failed"
-        return {
-            "error": (
-                f"Jira transport failure: {method} {path}: "
-                f"{type(exc).__name__}: {cause}"
-            )
-        }
-    return {"error": _redact_error_text(exc)}
+        return f"Jira transport failure: {method} {path}: {type(exc).__name__}: {cause}"
+    return _redact_error_text(exc)
+
+
+# What the caller can act on: bad input, an unreadable or unwritable file, a
+# refusal by Jira, no answer from it. Anything else is a bug.
+_EXPECTED_FAILURES = (ValueError, OSError, APIError, httpx.InvalidURL, httpx.RequestError)
+
+
+@contextlib.contextmanager
+def _expected_failures_as_tool_errors():
+    """The SDK gives the caller, and its own log, the text of a ToolError.
+
+    Of any other exception the caller learns only that the tool failed.
+    """
+    try:
+        yield
+    except _EXPECTED_FAILURES as exc:
+        raise ToolError(_error_text(exc)) from exc
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -97,8 +114,9 @@ def _to_pascal(name: str) -> str:
     """get_today → GetToday"""
     return "".join(w.capitalize() for w in name.split("_"))
 
-def _compact(fn):
-    """Serialize a data result as one-line JSON.
+
+def _as_tool(fn):
+    """Serialize a data result as one-line JSON and explain an expected failure.
 
     The SDK pretty-prints non-string results (`indent=2`), which costs the
     caller ~20% more tokens for nothing; a ready TextContent passes through
@@ -114,14 +132,18 @@ def _compact(fn):
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
-        async def async_compact(*args, **kwargs):
-            return to_content(await fn(*args, **kwargs))
-        return async_compact
+        async def async_tool(*args, **kwargs):
+            with _expected_failures_as_tool_errors():
+                result = await fn(*args, **kwargs)
+            return to_content(result)
+        return async_tool
 
     @functools.wraps(fn)
-    def sync_compact(*args, **kwargs):
-        return to_content(fn(*args, **kwargs))
-    return sync_compact
+    def sync_tool(*args, **kwargs):
+        with _expected_failures_as_tool_errors():
+            result = fn(*args, **kwargs)
+        return to_content(result)
+    return sync_tool
 
 
 def _build_params_model(fn) -> type[BaseModel]:
@@ -151,8 +173,7 @@ def _build_params_model(fn) -> type[BaseModel]:
         else:
             fields[name] = (ann, param.default)
 
-    @field_validator("*", mode="before")  # type: ignore[misc]  # Pydantic 2 needs both field_validator and classmethod here
-    @classmethod
+    @field_validator("*", mode="before")
     def _coerce_string_bool(cls, v, info):
         if not isinstance(v, str):
             return v
@@ -175,18 +196,19 @@ def _build_params_model(fn) -> type[BaseModel]:
     )
 
 
-def _format_validation_error(err: ValidationError, op_name: str) -> str:
-    """Pydantic ValidationError → readable multi-line message."""
-    lines = [f"Invalid params for {op_name}:"]
-    for e in err.errors():
-        loc = ".".join(str(x) for x in e["loc"]) or "<root>"
-        msg = e["msg"]
-        got = repr(e.get("input"))
-        if len(got) > 80:
-            got = got[:77] + "..."
-        lines.append(f"  - {loc}: {msg} (got {got})")
-    lines.append(f"Call operation='schema', params={{'op': {op_name!r}}} for full parameter spec.")
-    return "\n".join(lines)
+def _validate(model: type[BaseModel], params: dict, op_name: str, hint: str) -> Any:
+    """Validate params; a ValueError names every offending field.
+
+    It leaves the rejected value out: the SDK logs this text, and the value may be a secret.
+    """
+    try:
+        return model.model_validate(params)
+    except ValidationError as err:
+        lines = [f"Invalid params for {op_name}:"]
+        for e in err.errors():
+            loc = ".".join(str(x) for x in e["loc"]) or "<root>"
+            lines.append(f"  - {loc}: {e['msg']}")
+        raise ValueError("\n".join([*lines, hint])) from err
 
 
 def _coerce_call(fn, params: dict, op_name: str):
@@ -197,11 +219,8 @@ def _coerce_call(fn, params: dict, op_name: str):
     unrelated types — Pydantic 2 default mode coerces only sane conversions
     (e.g. numeric str → int) and rejects nonsense (e.g. 'frontend' → int).
     """
-    model: type[BaseModel] = fn._params_model
-    try:
-        validated = model.model_validate(params)
-    except ValidationError as e:
-        raise ValueError(_format_validation_error(e, op_name)) from e
+    hint = f"Call operation='schema', params={{'op': {op_name!r}}} for full parameter spec."
+    validated = _validate(fn._params_model, params, op_name, hint)
     return fn(**validated.model_dump(exclude_unset=True))
 
 
@@ -370,28 +389,39 @@ def _build_schema(group_name: str, op_name: str | None) -> dict:
     return schema
 
 
+class _HelpParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    search: str | None = None
+
+
+class _SchemaParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: str | None = None
+
+
 def _dispatch(operation: str, group_name: str, params: dict):
-    """Route an operation call and serialize expected service failures."""
-    try:
-        if operation == "schema":
-            return _build_schema(group_name, params.get("op"))
-        ops = _group_ops[group_name]
-        if operation not in ops:
-            if operation in _all_grouped:
-                correct = _all_grouped[operation]
-                raise ValueError(
-                    f"{operation!r} belongs to {correct!r}, not {group_name!r}. "
-                    f"Call {correct}(operation={operation!r}, ...) instead."
-                )
+    """Route an operation call."""
+    if operation == "help":
+        hint = "help takes only 'search', a string."
+        return _build_help(group_name, _validate(_HelpParams, params, operation, hint).search)
+    if operation == "schema":
+        hint = "schema takes only 'op', an operation name."
+        return _build_schema(group_name, _validate(_SchemaParams, params, operation, hint).op)
+    ops = _group_ops[group_name]
+    if operation not in ops:
+        if operation in _all_grouped:
+            correct = _all_grouped[operation]
             raise ValueError(
-                f"Unknown operation {operation!r} in {group_name}. "
-                "Use operation='help' to list or operation='schema' for details."
+                f"{operation!r} belongs to {correct!r}, not {group_name!r}. "
+                f"Call {correct}(operation={operation!r}, ...) instead."
             )
-        return _coerce_call(ops[operation], params, operation)
-    except (ValueError, APIError) as exc:
-        return _error_result(exc)
-    except httpx.RequestError as exc:
-        return _error_result(exc)
+        raise ValueError(
+            f"Unknown operation {operation!r} in {group_name}. "
+            "Use operation='help' to list or operation='schema' for details."
+        )
+    return _coerce_call(ops[operation], params, operation)
 
 
 _HARDCODED_OPERATION = re.compile(r"""\boperation\s*=\s*["'](?![$<])""")
@@ -432,7 +462,7 @@ def _register_tools():
         fn._params_model = _build_params_model(fn)
         group = fn._mcp_group
         if group is ROOT:
-            mcp.tool(structured_output=False)(_compact(fn))
+            mcp.tool(structured_output=False)(_as_tool(fn))
         else:
             if group.name not in groups:
                 groups[group.name] = (group, {})
@@ -447,16 +477,13 @@ def _register_tools():
 
         def _make_tool(gname, gdoc):
             def tool_fn(operation: str, params: dict | None = None):
-                params = params or {}
-                if operation == "help":
-                    return _build_help(gname, search=params.get("search"))
-                return _dispatch(operation, gname, params)
+                return _dispatch(operation, gname, params or {})
             tool_fn.__name__ = gname
             tool_fn.__qualname__ = gname
             tool_fn.__doc__ = gdoc
             return tool_fn
 
-        mcp.tool(structured_output=False)(_compact(_make_tool(group_name, doc)))
+        mcp.tool(structured_output=False)(_as_tool(_make_tool(group_name, doc)))
 
 
 _register_tools()

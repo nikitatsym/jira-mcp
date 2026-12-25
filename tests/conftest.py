@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import httpx
 import pytest
+from mcp.client import Client
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from jira_mcp import config, server, tools
@@ -124,6 +127,17 @@ def install_ops(monkeypatch):
 @pytest.fixture
 def synthetic_ops(install_ops):
     install_ops(SYNTHETIC_OPS)
+
+
+@pytest.fixture
+def call_tool():
+    """Call a registered tool the way an agent does: through an MCP client session."""
+
+    async def call(tool: str, arguments: dict[str, Any]) -> CallToolResult:
+        async with Client(server.mcp) as client:
+            return await client.call_tool(tool, arguments)
+
+    return lambda tool, **arguments: asyncio.run(call(tool, arguments))
 
 
 # ── HTTP MockTransport ──────────────────────────────────────────────────────
