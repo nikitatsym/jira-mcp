@@ -11,6 +11,7 @@ CMDS: dict[str, list[list[str]]] = {
     "lint": [
         ["uv", "run", "ruff", "check", "."],
         ["uv", "run", "mypy", "src/"],
+        ["uvx", "tackbox@latest", "lint", "."],
     ],
     "test": [
         ["uv", "run", "pytest", "-m", "not integration"],
@@ -60,11 +61,9 @@ def run(name: str) -> int:
     if name not in CMDS:
         print(f"unknown: {name}. available: {list(CMDS) + ['check', 'hook']}", file=sys.stderr)
         return 2
-    for cmd in CMDS[name]:
-        rc = subprocess.run(cmd, check=False).returncode
-        if rc:
-            return rc
-    return 0
+    # Run them all, so that one failing linter does not hide what the others find.
+    codes = [subprocess.run(cmd, check=False).returncode for cmd in CMDS[name]]
+    return next((code for code in codes if code), 0)
 
 
 if __name__ == "__main__":

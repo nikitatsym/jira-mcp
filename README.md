@@ -77,6 +77,8 @@ Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (
 
 ```bash
 uv sync
+python3 dev.py hook        # install the pre-commit hook; it and CI run the check
+python3 dev.py check       # ruff, mypy, tackbox and the unit tests
 npm run test               # unit tests, no network
 npm run jira:bootstrap     # verify the sandbox: creates and deletes one issue
 npm run test:integration   # end-to-end against real Jira
