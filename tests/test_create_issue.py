@@ -80,6 +80,16 @@ class TestPositiveWireShapes:
         assert body["fields"]["fixVersions"] == [{"name": "1.0"}]
         assert "fix_versions" not in body["fields"]
 
+    def test_null_due_date_is_sent_and_an_omitted_one_is_not(self, mock_jira):
+        mock_jira.handler(_post_then_get({"key": "MCPT-6"}))
+        create_issue(project_key="MCPT", issue_type="Task", summary="x", due_date=None)
+        create_issue(project_key="MCPT", issue_type="Task", summary="x")
+        cleared, omitted = (
+            json.loads(r.content)["fields"] for r in mock_jira.requests if r.method == "POST"
+        )
+        assert cleared["duedate"] is None
+        assert "duedate" not in omitted
+
 
 class TestNegativeCases:
     def test_camelcase_parent_key_rejected_at_dispatch(self):

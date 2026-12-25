@@ -93,6 +93,12 @@ class TestIssueLifecycle:
         )
         assert _field(issue, "summary") == "updated summary"
 
+    def test_due_date_is_set_and_cleared(self, issue):
+        update_issue(issue_key=issue, due_date="2027-01-15")
+        assert _field(issue, "duedate") == "2027-01-15"
+        update_issue(issue_key=issue, due_date=None)
+        assert _field(issue, "duedate") is None
+
     def test_assign_self_then_unassign(self, issue):
         assign_issue(issue_key=issue, account_id=get_myself()["accountId"])
         unassign_issue(issue_key=issue)

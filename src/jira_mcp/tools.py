@@ -551,7 +551,7 @@ def create_issue(
             "affects_versions": "versions",
         },
         keep_null=(
-            "assignee", "reporter", "priority", "duedate", "environment",
+            "assignee", "reporter", "priority", "due_date", "environment",
         ),
     )
     fields = prepare_issue_fields(sent)
@@ -649,7 +649,7 @@ def update_issue(
             "affects_versions": "versions",
         },
         keep_null=(
-            "assignee", "reporter", "priority", "duedate",
+            "assignee", "reporter", "priority", "due_date",
             "description", "environment",
         ),
     )

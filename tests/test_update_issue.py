@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -40,6 +42,25 @@ class TestResolutionRejection:
     def test_plain_fields_pass(self, mock_jira):
         mock_jira.handler(_put_returns_issuebean({"summary": "new"}))
         update_issue(issue_key="MCPT-1", summary="new")
+
+
+class TestDueDate:
+    @pytest.mark.parametrize("due_date", ["2026-12-01", None])
+    def test_agent_sets_and_clears_it(self, mock_jira, call_tool, due_date):
+        mock_jira.handler(_put_returns_issuebean({"duedate": due_date}))
+        result = call_tool(
+            "jira_write",
+            operation="UpdateIssue",
+            params={"issue_key": "MCPT-1", "due_date": due_date},
+        )
+        assert result.is_error is False
+        [put] = mock_jira.requests
+        assert json.loads(put.content) == {"fields": {"duedate": due_date}}
+
+    def test_ignored_clearing_is_an_error(self, mock_jira):
+        mock_jira.handler(_put_returns_issuebean({"summary": "x"}))
+        with pytest.raises(ValueError, match="dropped 'duedate'"):
+            update_issue(issue_key="MCPT-1", due_date=None)
 
 
 class TestReturnIssueTrue:
