@@ -6,3 +6,4 @@ dist/
 TASK.md
 .env
 tests/.env
+.worktrees/
