@@ -1,19 +1,22 @@
-"""Comments and worklogs: the text on the wire, and a restriction that Jira has to confirm."""
+"""Comments and worklogs: the text on the wire, and who may read it."""
 
 from typing import Any
 
 import httpx2
 import pytest
-from conftest import Agent, Jira
+from conftest import Agent, Answer, Jira, lost
 from test_create_issue import adf
 
 ROLE = {"type": "role", "value": "Administrators"}
+GROUP = {"type": "group", "identifier": "276f955c-63d7-42c8-9520-92d01dca0625"}
 
-WRITES = {
+WRITES: dict[str, tuple[str, str, dict[str, Any]]] = {
     "AddComment": ("POST", "/rest/api/3/issue/X-1/comment", {"body": "internal"}),
     "UpdateComment": ("PUT", "/rest/api/3/issue/X-1/comment/7", {"comment_id": "7", "body": "internal"}),
     "AddWorklog": ("POST", "/rest/api/3/issue/X-1/worklog", {"time_spent": "1h", "comment": "internal"}),
 }
+READ = ("GET", "/rest/api/3/issue/X-1/comment/7")
+PUT = WRITES["UpdateComment"][:2]
 writes = pytest.mark.parametrize("operation", WRITES)
 
 
@@ -21,71 +24,189 @@ def _params(operation: str) -> dict[str, Any]:
     return {"issue_key": "X-1", **WRITES[operation][2]}
 
 
-def _saved(jira: Jira, operation: str, **fields: Any) -> None:
-    method, path, _ = WRITES[operation]
-    jira.on(method, path, {"id": "7", **fields})
+def _saved(jira: Jira, operation: str, answer: Answer) -> None:
+    jira.on(*WRITES[operation][:2], answer)
+    jira.on(*READ, {"id": "7"})
 
 
-@pytest.mark.parametrize("operation", ["AddComment", "UpdateComment"])
-def test_plain_text_goes_as_adf(jira: Jira, agent: Agent, operation: str) -> None:
-    _saved(jira, operation, visibility=ROLE)
+@writes
+@pytest.mark.parametrize("visibility", [ROLE, GROUP, {"type": "role", "identifier": "Users"}])
+def test_a_text_and_its_restriction_are_sent_as_they_are(
+    jira: Jira, agent: Agent, operation: str, visibility: dict[str, str]
+) -> None:
+    _saved(jira, operation, {"id": "7", "visibility": visibility})
 
-    answer = agent.call("jira_write", operation, **_params(operation), visibility=ROLE)
+    answer = agent.call("jira_write", operation, **_params(operation), visibility=visibility)
 
-    assert answer == {"id": "7", "visibility": ROLE}
+    assert answer == {"id": "7", "visibility": visibility}
     assert jira.calls == [WRITES[operation][:2]]
-    assert jira.sent(WRITES[operation][0]) == [{"body": adf("internal"), "visibility": ROLE}]
+    [sent] = jira.sent(WRITES[operation][0])
+    assert sent["visibility"] == visibility
+    assert sent["comment" if operation == "AddWorklog" else "body"] == adf("internal")
 
 
 @writes
 @pytest.mark.parametrize(
-    "answer",
+    "visibility",
     [
-        pytest.param({}, id="absent"),
-        pytest.param({"visibility": None}, id="null"),
-        pytest.param({"visibility": {}}, id="empty"),
-        pytest.param({"visibility": {"type": "role", "value": "Users"}}, id="other-role"),
-        pytest.param({"visibility": {**ROLE, "type": "group"}}, id="other-type"),
+        {},
+        None,
+        {"type": "role"},
+        {"value": "x"},
+        {"type": "all", "value": "x"},
+        {"type": "role", "value": ""},
+        {"type": "role", "value": " "},
+        {"type": "role", "value": None},
+        {"type": "role", "value": "x", "identifer": "x"},
+        {"type": "group", "identifier": ""},
+        {"type": "group", "value": "x", "identifier": None},
+        {"type": "role", "value": "Users", "identifier": "Administrators"},
+        {"type": "role", "value": "Users", "identifier": "Users"},
     ],
 )
-def test_an_unconfirmed_restriction_is_an_error(
-    jira: Jira, agent: Agent, operation: str, answer: dict[str, Any]
+def test_an_unclear_restriction_is_refused_before_any_request(
+    jira: Jira, agent: Agent, operation: str, visibility: Any
 ) -> None:
-    _saved(jira, operation, **answer)
-
-    text = agent.refusal("jira_write", operation, **_params(operation), visibility=ROLE)
-
-    assert "on X-1 was saved with id 7, but Jira did not confirm its restriction" in text
-
-
-@writes
-@pytest.mark.parametrize(
-    ("asked", "answer"),
-    [
-        (ROLE, {**ROLE, "identifier": "Administrators"}),
-        ({"type": "group", "identifier": "g-1"}, {"type": "group", "identifier": "g-1", "value": "x"}),
-        ({"type": "role", "value": "administrators"}, ROLE),
-    ],
-)
-def test_a_confirmed_restriction_is_a_success(
-    jira: Jira, agent: Agent, operation: str, asked: dict[str, str], answer: dict[str, str]
-) -> None:
-    _saved(jira, operation, visibility=answer)
-    agent.call("jira_write", operation, **_params(operation), visibility=asked)
-
-
-@writes
-@pytest.mark.parametrize("asked", [{}, {"type": "role"}, {"value": "x"}, {"type": "all", "value": "x"}])
-def test_a_restriction_to_nobody_is_not_sent(
-    jira: Jira, agent: Agent, operation: str, asked: dict[str, str]
-) -> None:
-    text = agent.refusal("jira_write", operation, **_params(operation), visibility=asked)
-    assert "visibility" in text
+    text = agent.refusal("jira_write", operation, **_params(operation), visibility=visibility)
+    assert "  - visibility" in text
     assert jira.requests == []
 
 
 @writes
-def test_an_empty_answer_is_no_success(jira: Jira, agent: Agent, operation: str) -> None:
-    jira.on(*WRITES[operation][:2], httpx2.Response(204))
-    text = agent.crash("jira_write", operation, **_params(operation), visibility=ROLE)
-    assert "expected a JSON object, got an empty answer" in text
+def test_help_and_schema_tell_how_to_name_the_readers(agent: Agent, operation: str) -> None:
+    text = agent.text("jira_write", "help", {"search": operation})
+    assert "visibility?: Visibility" in text
+    assert "Visibility: {type: 'role'|'group', value?: str, identifier?: str} - " in text
+    assert "named by exactly one of value and identifier" in text
+
+    model = agent.call("jira_write", "schema", op=operation)["$defs"]["Visibility"]
+    assert model["oneOf"] == [{"required": ["value"]}, {"required": ["identifier"]}]
+    assert model["additionalProperties"] is False
+
+
+STATE = {
+    "AddComment": "A comment on X-1 was saved, do not add it again.",
+    "UpdateComment": "The change of a comment on X-1 was saved.",
+    "AddWorklog": "A worklog on X-1 was saved, do not add it again.",
+}
+REMEDY = {
+    "AddComment": "jira_delete.DeleteComment",
+    "UpdateComment": "jira_delete.DeleteComment",
+    "AddWorklog": "jira_delete.DeleteWorklog",
+}
+
+
+@writes
+@pytest.mark.parametrize(
+    ("asked", "shown"),
+    [
+        (ROLE, {}),
+        (ROLE, {"visibility": None}),
+        (ROLE, {"visibility": {}}),
+        (ROLE, {"visibility": {"type": "role", "value": "Users"}}),
+        (ROLE, {"visibility": {**ROLE, "type": "group"}}),
+        (ROLE, {"visibility": {"type": "role", "identifier": "Administrators"}}),
+        ({"type": "role", "value": "None"}, {"visibility": {"type": "role", "value": None}}),
+        ({"type": "role", "value": "None"}, {"visibility": {"type": "role"}}),
+        (GROUP, {"visibility": {**GROUP, "identifier": GROUP["identifier"].upper()}}),
+    ],
+)
+def test_a_restriction_that_jira_does_not_confirm_is_an_error(
+    jira: Jira, agent: Agent, operation: str, asked: dict[str, str], shown: dict[str, Any]
+) -> None:
+    _saved(jira, operation, {"id": "7", **shown})
+
+    text = agent.refusal("jira_write", operation, **_params(operation), visibility=asked)
+
+    assert "Others may be able to read the text with the id 7" in text
+    assert STATE[operation] in text
+    assert 'jira_read(operation="GetIssue", params={"issue_key": "X-1", "fields": ' in text
+    assert REMEDY[operation] in text
+    assert jira.calls == [WRITES[operation][:2]]
+
+
+@writes
+@pytest.mark.parametrize(
+    ("asked", "shown"),
+    [
+        (ROLE, {**ROLE, "identifier": "Administrators"}),
+        ({"type": "role", "value": "administrators"}, ROLE),
+        ({"type": "role", "identifier": "administrators"}, {**ROLE, "identifier": "Administrators"}),
+        ({"type": "group", "value": "staff"}, {**GROUP, "value": "Staff"}),
+        (GROUP, {**GROUP, "value": "staff"}),
+    ],
+)
+def test_a_confirmed_restriction_is_a_success(
+    jira: Jira, agent: Agent, operation: str, asked: dict[str, str], shown: dict[str, str]
+) -> None:
+    _saved(jira, operation, {"id": "7", "visibility": shown})
+    agent.call("jira_write", operation, **_params(operation), visibility=asked)
+
+
+@writes
+@pytest.mark.parametrize("shown", [{}, {"id": None}, {"id": ""}, {"id": True}, {"id": {}}])
+def test_an_answer_without_an_id_does_not_prove_that_it_was_saved(
+    jira: Jira, agent: Agent, operation: str, shown: dict[str, Any]
+) -> None:
+    _saved(jira, operation, shown)
+    text = agent.crash("jira_write", operation, **_params(operation))
+    assert "the answer has no id" in text
+    assert STATE[operation] in text
+
+
+def test_an_answer_about_another_comment_proves_nothing(jira: Jira, agent: Agent) -> None:
+    _saved(jira, "UpdateComment", {"id": "8"})
+    text = agent.crash("jira_write", "UpdateComment", **_params("UpdateComment"))
+    assert "about the comment 8 and not about 7" in text
+
+
+@pytest.mark.parametrize("shown", ["7", 7])
+def test_an_open_comment_is_updated_without_visibility(
+    jira: Jira, agent: Agent, shown: str | int
+) -> None:
+    jira.on(*READ, {"id": shown, "body": {}})
+    jira.on(*PUT, {"id": shown})
+
+    agent.call("jira_write", "UpdateComment", **_params("UpdateComment"))
+
+    assert jira.calls == [READ, PUT]
+    assert jira.sent("PUT") == [{"body": adf("internal")}]
+
+
+@pytest.mark.parametrize("visibility", [ROLE, GROUP, {}, None])
+def test_a_restricted_comment_is_not_updated_without_visibility(
+    jira: Jira, agent: Agent, visibility: Any
+) -> None:
+    jira.on(*READ, {"id": "7", "visibility": visibility})
+    jira.on(*PUT, {"id": "7"})
+
+    text = agent.refusal("jira_write", "UpdateComment", **_params("UpdateComment"))
+
+    assert "The comment 7 is restricted to" in text
+    assert "Pass visibility." in text
+    assert "The comment was not changed." in text
+    assert jira.calls == [READ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (httpx2.Response(403, text="not allowed"), True),
+        (httpx2.Response(502, text="bad gateway"), True),
+        (lost(httpx2.ReadError, "connection lost"), True),
+        (httpx2.Response(204), False),
+        (httpx2.Response(200, text="{"), False),
+        ({}, False),
+        ({"id": "8"}, False),
+    ],
+    ids=["403", "502", "lost", "empty", "broken", "no-id", "other-comment"],
+)
+def test_a_comment_that_cannot_be_read_is_not_taken_for_an_open_one(
+    jira: Jira, agent: Agent, answer: Answer, refused: bool
+) -> None:
+    jira.on(*READ, answer)
+    jira.on(*PUT, {"id": "7"})
+    call = agent.refusal if refused else agent.crash
+    text = call("jira_write", "UpdateComment", **_params("UpdateComment"))
+    assert "The comment was not changed." in text
+    assert jira.calls == [READ]

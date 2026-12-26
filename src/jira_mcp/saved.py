@@ -1,9 +1,11 @@
 """Jira may answer with success and still ignore or change what was sent: compare what it shows."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
-from mcp_plinth import UNSET, ToolError
+from mcp_plinth import UNSET, ToolError, Unset
+
+from .inputs import Visibility
 
 _UNCLEAR = object()
 """A value that cannot be compared, such as a priority by its id where the answer is to have a name."""
@@ -64,29 +66,52 @@ def _folded(name: str, value: Any) -> Any:
     return value.casefold() if name in ("priority", "resolution") and value else value
 
 
-def check_visibility(visibility: Any) -> None:
-    """Refuse a restriction that names nobody before Jira saves the text for everyone."""
-    if visibility is UNSET:
+def id_of(thing: dict[str, Any]) -> str:
+    """The id as a text: Jira shows the same ones now as numbers and now as strings."""
+    found = thing.get("id")
+    if type(found) is int:
+        return str(found)
+    if isinstance(found, str) and found.strip():
+        return found
+    raise ValueError("the answer has no id")
+
+
+def check_text(
+    saved: dict[str, Any], asked: Visibility | Unset, comment_id: str | None = None
+) -> None:
+    """Refuse a comment or a worklog that Jira does not show restricted as it was asked to be."""
+    found = id_of(saved)
+    if comment_id is not None and found != comment_id:
+        raise ValueError(f"the answer is about the comment {found} and not about {comment_id}")
+    if asked is UNSET:
         return
-    named = visibility.get("value") or visibility.get("identifier")
-    if visibility.get("type") not in ("role", "group") or not named:
+    got = saved.get("visibility")
+    if not isinstance(got, dict) or not _is_as_asked(asked, got):
         raise ToolError(
-            "visibility must be {'type': 'role' or 'group', 'value': '<name>'}; "
-            f"got {visibility!r}. Nothing was sent."
+            f"Others may be able to read the text with the id {found}: it was to be restricted to "
+            f"{asked}, and Jira does not confirm it, it shows {got!r}."
         )
 
 
-def verify_restricted(kind: str, issue_key: str, received: dict[str, Any], visibility: Any) -> None:
-    """Raise unless `received` is the saved comment or worklog, restricted as asked."""
-    if visibility is UNSET:
+def _is_as_asked(asked: Visibility, got: dict[str, Any]) -> bool:
+    if got.get("type") != asked["type"]:
+        return False
+    if "identifier" in asked and asked["type"] == "group":
+        return got.get("identifier") == asked["identifier"]
+    # What names a role or a group may come back in another case.
+    key: Literal["value", "identifier"] = "value" if "value" in asked else "identifier"
+    name = got.get(key)
+    return isinstance(name, str) and name.casefold() == asked[key].casefold()
+
+
+def refuse_if_restricted(comment_id: str, comment: dict[str, Any]) -> None:
+    """Only a comment that Jira shows without the key `visibility` is known to be open."""
+    if id_of(comment) != comment_id:
+        raise ValueError(f"the answer is not about the comment {comment_id}")
+    if "visibility" not in comment:
         return
-    got = received.get("visibility")
-    asked = {k: v for k, v in visibility.items() if k in ("type", "value", "identifier") and v}
-    if not isinstance(got, dict) or any(
-        str(got.get(k)).casefold() != str(v).casefold() for k, v in asked.items()
-    ):
-        raise ToolError(
-            f"The {kind} on {issue_key} was saved with id {received.get('id')}, but Jira "
-            f"did not confirm its restriction: asked for {asked}, got {got!r}. Others may "
-            "be able to read it: restrict it again or delete it, do not add it again."
-        )
+    raise ToolError(
+        f"The comment {comment_id} is restricted to {comment['visibility']!r}, and it is not known "
+        "whether Jira keeps that if an update does not say it. Pass visibility. Jira refuses it for "
+        "a reply to another comment: edit a reply in Jira itself."
+    )

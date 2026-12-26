@@ -11,26 +11,13 @@ from pydantic import Field
 
 from .client import JiraClient
 from .config import Settings
+from .inputs import AccountId, OnlyFor, PathId
 from .outcome import explained
 from .prepare import adf_to_text, issue_fields, require_brief, text_to_adf
-from .saved import check_fields, check_visibility, fields_of, verify_restricted
+from .saved import check_fields, check_text, fields_of, refuse_if_restricted
 
 server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
-
-# For what goes into a path, where ".." or a slash would lead to another endpoint: with ".." for the
-# id, the deletion of a comment would delete the issue.
-PathId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
-
-# If nobody is named, Jira adds the calling user as a watcher.
-AccountId = Annotated[
-    str,
-    Field(
-        pattern=r"^\S+$",
-        description="accountId from jira_read.SearchUsers, not an email or a name. A user has to be "
-        "named, also the one of this server: that is jira_read.GetMyself.",
-    ),
-]
 
 
 # ── What to do after a write whose outcome is not known ───────────────
@@ -698,26 +685,35 @@ def update_issue(
     return received
 
 
+PlainText = Annotated[str, Field(description="Plain text, no markdown.")]
+Restriction = Annotated[
+    OnlyFor | Unset,
+    Field(description="Who may read it; if omitted, everybody who sees the issue."),
+]
+_COMMENT_REMEDY = (
+    "If others may read it, restrict it with jira_write.UpdateComment and its param visibility, or "
+    "delete it with jira_delete.DeleteComment"
+)
+
+
 @server.op(jira_write)
 def add_comment(
     issue_key: PathId,
-    body: str,
-    visibility: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="Restrict the comment to a role or group: {'type': 'role'|'group', 'value': '<name>'}. Omit for unrestricted."),
-    ] = UNSET,
-):
-    """Add a comment. Body is plain text (converted to ADF)."""
-    check_visibility(visibility)
+    body: PlainText,
+    visibility: Restriction = UNSET,
+) -> dict[str, Any]:
+    """Add a comment to an issue."""
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
+    look = _read_page(issue_key, "comment")
     received = get_client().post_object(
-        f"/rest/api/3/issue/{issue_key}/comment",
-        json=payload,
-        look=_read_page(issue_key, "comment"),
+        f"/rest/api/3/issue/{issue_key}/comment", json=payload, look=look
     )
-    verify_restricted("comment", issue_key, received, visibility)
+    with explained(
+        lambda _: f"A comment on {issue_key} was saved, do not add it again. See {look}. {_COMMENT_REMEDY}"
+    ):
+        check_text(received, visibility)
     return received
 
 
@@ -725,23 +721,32 @@ def add_comment(
 def update_comment(
     issue_key: PathId,
     comment_id: PathId,
-    body: str,
+    body: PlainText,
     visibility: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="Restrict the comment to a role or group. Same shape as add_comment.visibility."),
+        OnlyFor | Unset,
+        Field(description="Who may read the comment. It may be omitted if everybody may."),
     ] = UNSET,
-):
-    """Update an existing comment. Body is plain text (converted to ADF)."""
-    check_visibility(visibility)
+) -> dict[str, Any]:
+    """Replace the text of a comment.
+
+    A restricted comment is refused without visibility: Jira might open it to everybody. That of a
+    reply cannot be passed, since Jira gives a reply the visibility of the comment that it answers.
+    """
     payload: dict[str, Any] = {"body": text_to_adf(body)}
-    if visibility is not UNSET:
+    if visibility is UNSET:
+        with explained(lambda _: "The comment was not changed."):
+            current = get_client().get(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}")
+            refuse_if_restricted(comment_id, current)
+    else:
         payload["visibility"] = visibility
+    look = _read_page(issue_key, "comment")
     received = get_client().put_object(
-        f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
-        json=payload,
-        look=_read_page(issue_key, "comment"),
+        f"/rest/api/3/issue/{issue_key}/comment/{comment_id}", json=payload, look=look
     )
-    verify_restricted("comment", issue_key, received, visibility)
+    with explained(
+        lambda _: f"The change of a comment on {issue_key} was saved. See {look}. {_COMMENT_REMEDY}"
+    ):
+        check_text(received, visibility, comment_id)
     return received
 
 
@@ -788,11 +793,8 @@ def add_worklog(
         str | None | Unset,
         Field(description="ISO timestamp e.g. '2026-06-08T10:00:00.000+0000'. Defaults to now if omitted."),
     ] = UNSET,
-    visibility: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="Restrict to role/group: {'type': 'role'|'group', 'value': '<name>'}."),
-    ] = UNSET,
-):
+    visibility: Restriction = UNSET,
+) -> dict[str, Any]:
     """Add a worklog entry. Pass exactly one of time_spent or time_spent_seconds."""
     if time_spent is not UNSET and time_spent_seconds is not UNSET:
         raise ToolError(
@@ -804,7 +806,6 @@ def add_worklog(
         raise ToolError(
             "Either time_spent or time_spent_seconds must be set."
         )
-    check_visibility(visibility)
     body: dict[str, Any] = {}
     if time_spent is not UNSET:
         body["timeSpent"] = time_spent
@@ -816,12 +817,15 @@ def add_worklog(
         body["started"] = started
     if visibility is not UNSET:
         body["visibility"] = visibility
+    look = _read_page(issue_key, "worklog")
     received = get_client().post_object(
-        f"/rest/api/3/issue/{issue_key}/worklog",
-        json=body,
-        look=_read_page(issue_key, "worklog"),
+        f"/rest/api/3/issue/{issue_key}/worklog", json=body, look=look
     )
-    verify_restricted("worklog", issue_key, received, visibility)
+    with explained(
+        lambda _: f"A worklog on {issue_key} was saved, do not add it again. See {look}. If others "
+        "may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog"
+    ):
+        check_text(received, visibility)
     return received
 
 
