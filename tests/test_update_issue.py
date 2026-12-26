@@ -62,6 +62,17 @@ class TestDueDate:
         with pytest.raises(ValueError, match="dropped 'duedate'"):
             update_issue(issue_key="MCPT-1", due_date=None)
 
+    @pytest.mark.parametrize("due_date", ["2026-12-01", None])
+    def test_previous_date_in_the_answer_is_an_error(self, mock_jira, call_tool, due_date):
+        mock_jira.handler(_put_returns_issuebean({"duedate": "2026-11-30"}))
+        result = call_tool(
+            "jira_write",
+            operation="UpdateIssue",
+            params={"issue_key": "MCPT-1", "due_date": due_date},
+        )
+        assert result.is_error is True
+        assert f"asked for {due_date!r}, the issue has '2026-11-30'" in result.content[0].text
+
 
 class TestReturnIssueTrue:
     def test_uses_return_issue_query(self, mock_jira):

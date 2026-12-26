@@ -204,7 +204,7 @@ def verify_response(
             "and reconcile manually."
         )
     skip_set = set(skip)
-    for key in sent_fields:
+    for key, sent in sent_fields.items():
         if key in skip_set:
             continue
         if key not in fields:
@@ -214,6 +214,12 @@ def verify_response(
                 "causes: field not on the screen scheme, permission "
                 "missing, value format wrong (e.g. status name vs id, "
                 "assignee email vs accountId)."
+            )
+        # Jira returns a date as it was sent; the other values it may reshape.
+        if key == "duedate" and fields[key] != sent:
+            raise ValueError(
+                f"Jira did not take the due date: asked for {sent!r}, "
+                f"the issue has {fields[key]!r}."
             )
 
 
