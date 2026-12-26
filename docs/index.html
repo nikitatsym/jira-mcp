@@ -187,7 +187,7 @@ function configuration() {
     JIRA_TOKEN: "YOUR_API_TOKEN",
   };
   const brief = briefMax(byId("brief"));
-  if (brief !== "100") env.MCP_JIRA_BRIEF_MAX = brief;
+  if (brief !== "100") env.MCP_BRIEF_MAX = brief;
   const index = "https://nikitatsym.github.io/jira-mcp/simple";
   const args = ["--python", "3.14", "--refresh", "--extra-index-url", index, "jira-mcp"];
   return { mcpServers: { jira: { command: "uvx", args, env } } };
