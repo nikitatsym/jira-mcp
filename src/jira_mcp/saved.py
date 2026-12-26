@@ -140,6 +140,35 @@ def check_attached(uploaded: list[Any], file: InputFile) -> None:
         )
 
 
+def comments_before(transition_id: str, issue: dict[str, Any]) -> int:
+    """How many comments the issue has; refuse a transition with which Jira would drop another."""
+    offered = issue.get("transitions")
+    if not isinstance(offered, list) or not all(isinstance(row, dict) for row in offered):
+        raise ValueError("the answer has no list of transitions")
+    if any(row.get("id") == transition_id and row.get("hasScreen") is False for row in offered):
+        raise ToolError(
+            f"The transition {transition_id} has no screen, and then Jira drops a comment without an "
+            "error. Make the transition without it, then add it with jira_write.AddComment."
+        )
+    return _comment_count(issue)
+
+
+def check_comment_added(before: int, issue: dict[str, Any]) -> None:
+    if _comment_count(issue) <= before:
+        raise ToolError(
+            "Jira has dropped the comment, the issue has no more of them than before. Add it with "
+            "jira_write.AddComment."
+        )
+
+
+def _comment_count(issue: dict[str, Any]) -> int:
+    comments = fields_of(issue).get("comment")
+    total = comments.get("total") if isinstance(comments, dict) else None
+    if type(total) is int:
+        return total
+    raise ValueError("the answer does not tell how many comments the issue has")
+
+
 def check_text(
     saved: dict[str, Any], asked: Visibility | Unset, comment_id: str | None = None
 ) -> None:

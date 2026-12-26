@@ -90,7 +90,8 @@ first rows, as many as `limit` asks for and Jira allows.
 Jira may answer with success and still ignore or change what was sent. So after `CreateIssue`,
 `UpdateIssue`, `AssignIssue`, `UnassignIssue` and a transition that sets fields, the server compares the
 fields with what Jira shows. A difference is an error, although the change was made. It cannot compare
-texts such as a description, nor custom fields: read these back if they matter.
+texts such as a description, nor custom fields: read these back if they matter. A comment on a
+transition without a screen, which Jira would drop, is refused before the transition.
 
 The server never repeats a change. If Jira may have made one before a call failed, the error says so and
 names the call that shows it. If the MCP client stops waiting, there is no such error: look before you

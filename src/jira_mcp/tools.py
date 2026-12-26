@@ -24,8 +24,10 @@ from .prepare import (
 )
 from .saved import (
     check_attached,
+    check_comment_added,
     check_fields,
     check_text,
+    comments_before,
     fields_of,
     id_of,
     restriction_of,
@@ -214,7 +216,10 @@ def get_issue_comments(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
 
 @server.op(jira_read)
 def get_issue_transitions(issue_key: PathId) -> dict[str, Any]:
-    """Get the transitions that an issue offers now, with their ids."""
+    """Get the transitions that an issue offers now, with their ids.
+
+    One whose hasScreen is false takes neither fields nor a comment.
+    """
     return get_client().get(f"/rest/api/3/issue/{issue_key}/transitions")
 
 
@@ -776,15 +781,18 @@ def transition_issue(
     resolution: Annotated[
         str | None | Unset,
         Field(
-            description="Name such as Done; null clears it. If Jira answers that the field cannot "
-            'be set, pass it as update={"resolution": [{"set": {"name": "Done"}}]} instead.'
+            description="Name such as Done; null clears it. Jira refuses it if the transition has no "
+            "screen with it, but the workflow may set one itself. If Jira refuses it although there "
+            'is a screen, pass it as update={"resolution": [{"set": {"name": "Done"}}]} instead.'
         ),
     ] = UNSET,
     comment: Annotated[
         str | Unset,
         Field(
-            description="Plain text, no markdown, to add as a comment. Everybody who sees the issue "
-            "can read it, in Jira Service Management the customer too; for a restricted one call "
+            description="Plain text, no markdown, to add as a comment. The transition needs a screen, "
+            "see hasScreen in jira_read.GetIssueTransitions: without one Jira would drop the comment, "
+            "so add it afterwards with jira_write.AddComment. Everybody who sees the issue can read "
+            "it, in Jira Service Management the customer too; for a restricted one call "
             "jira_write.AddComment."
         ),
     ] = UNSET,
@@ -818,16 +826,28 @@ def transition_issue(
         look = _read_page(issue_key, sent)
     else:
         look = _read("GetIssue", issue_key=issue_key, fields=sent)
+
+    before = None
+    if comment is not UNSET:
+        with explained(lambda _: "The transition was not made."):
+            current = get_client().get(
+                f"/rest/api/3/issue/{issue_key}",
+                params={"fields": "comment", "expand": "transitions"},
+            )
+            before = comments_before(transition_id, current)
     get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
-    if asked := body_fields | values_set(body_update):
+    asked = body_fields | values_set(body_update)
+    if shown := asked.keys() | ({"comment"} if before is not None else set()):
         with explained(
             lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
         ):
             received = get_client().get(
-                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(asked)}
+                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(shown)}
             )
             check_fields(asked, received)
+            if before is not None:
+                check_comment_added(before, received)
 
 
 @server.op(jira_execute)
