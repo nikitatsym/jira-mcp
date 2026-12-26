@@ -13,7 +13,7 @@ from . import short
 from .client import JiraClient
 from .config import Settings
 from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId, Visibility
-from .outcome import explained
+from .outcome import check_both, explained
 from .prepare import (
     issue_fields,
     jira_time,
@@ -896,13 +896,18 @@ def transition_issue(
             known = {row["id"] for row in _newest_comments(issue_key)}
     get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
-    if comment is not UNSET:
+    def check_comment() -> None:
+        if comment is UNSET:
+            return
         with explained(
             lambda _: "The transition was made, do not repeat it. The comment is not confirmed: it "
             f"may be there, so look before you add it with jira_write.AddComment: {look}"
         ):
             check_comment_added(comment, known, _newest_comments(issue_key))
-    if asked := body_fields | values_set(body_update):
+
+    def check_values() -> None:
+        if not (asked := body_fields | values_set(body_update)):
+            return
         with explained(
             lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
         ):
@@ -910,6 +915,8 @@ def transition_issue(
                 f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(asked)}
             )
             check_fields(asked, received)
+
+    check_both(check_comment, check_values)
 
 
 @server.op(jira_execute)
