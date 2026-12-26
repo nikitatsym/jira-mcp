@@ -12,16 +12,8 @@ from pydantic import Field
 from .client import JiraClient
 from .config import Settings
 from .outcome import explained
-from .prepare import (
-    adf_to_text,
-    build_payload,
-    check_visibility,
-    prepare_issue_fields,
-    text_to_adf,
-    validate_brief,
-    verify_response,
-    verify_restricted,
-)
+from .prepare import adf_to_text, issue_fields, require_brief, text_to_adf
+from .saved import check_fields, check_visibility, fields_of, verify_restricted
 
 server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
@@ -60,8 +52,8 @@ _ACCEPTED = "Jira has accepted the change, only the check after it failed. Look 
 
 def _assignee(issue: dict[str, Any]) -> str | None:
     """The accountId of the assignee. Only an explicit null says that there is none."""
-    fields = issue.get("fields")
-    if not isinstance(fields, dict) or "assignee" not in fields:
+    fields = fields_of(issue)
+    if "assignee" not in fields:
         raise ValueError("the answer has no field assignee")
     if (assignee := fields["assignee"]) is None:
         return None
@@ -518,193 +510,191 @@ def download_attachment(attachment_id: PathId) -> dict[str, Any]:
 # ── Write operations ─────────────────────────────────────────────────
 
 
+# The fields that a new issue and an update share.
+Priority = Annotated[
+    str | None | Unset,
+    Field(description="Name such as High. null clears it, where the project allows."),
+]
+Assignee = Annotated[
+    str | None | Unset,
+    Field(
+        description="accountId from jira_read.SearchUsers, not an email or a name. "
+        "null leaves the issue unassigned."
+    ),
+]
+Reporter = Annotated[
+    str | None | Unset,
+    Field(description="accountId, as for assignee. null asks for the default of the project."),
+]
+DueDate = Annotated[
+    str | None | Unset, Field(description="YYYY-MM-DD. null clears it. In Jira it is duedate.")
+]
+Environment = Annotated[
+    str | None | Unset, Field(description="Plain text, no markdown. null clears it.")
+]
+Labels = Annotated[list[str] | Unset, Field(description="All labels; [] for none.")]
+Components = Annotated[
+    list[str] | Unset,
+    Field(description="Names of all components, see jira_read.ListComponents; [] for none."),
+]
+FixVersions = Annotated[
+    list[str] | Unset,
+    Field(
+        description="Names of all versions, see jira_read.ListVersions; [] for none. "
+        "In Jira it is fixVersions."
+    ),
+]
+AffectsVersions = Annotated[
+    list[str] | Unset, Field(description="As fix_versions. In Jira it is versions.")
+]
+CustomFields = Annotated[
+    dict[str, Any] | Unset,
+    Field(
+        description="Fields without a param of their own, by the id from jira_read.ListFields, such "
+        "as customfield_10014, with values as Jira takes them."
+    ),
+]
+
+
+def _shared_fields(
+    priority: Priority,
+    assignee: Assignee,
+    reporter: Reporter,
+    due_date: DueDate,
+    environment: Environment,
+    labels: Labels,
+    components: Components,
+    fix_versions: FixVersions,
+    affects_versions: AffectsVersions,
+) -> dict[str, Any]:
+    """These params by the name of their field in Jira."""
+    return {
+        "priority": priority,
+        "assignee": assignee,
+        "reporter": reporter,
+        "duedate": due_date,
+        "environment": environment,
+        "labels": labels,
+        "components": components,
+        "fixVersions": fix_versions,
+        "versions": affects_versions,
+    }
+
+
+_BRIEF_RULE = (
+    "Plain text, no markdown. It needs a <brief>one-line summary</brief> of at most 100 characters. "
+    "A server may have another limit or, with MCP_JIRA_BRIEF_MAX=0, none; a refusal names it."
+)
+
+
 @server.op(jira_write)
 def create_issue(
     project_key: str,
-    issue_type: str,
+    issue_type: Annotated[str, Field(description="Name from jira_read.ListIssueTypes.")],
     summary: str,
-    description: Annotated[
-        str | None | Unset,
-        Field(description="Plain text (converted to ADF). Must contain <brief>summary</brief> when MCP_JIRA_BRIEF_MAX>0 (default 100). Set the env var to 0 to disable. Sent as fields.description on the wire."),
-    ] = UNSET,
-    priority: Annotated[
-        str | None | Unset,
-        Field(description="Priority name e.g. 'High'. Pass null to clear (where the screen allows). Wrapped as {'name': ...}."),
-    ] = UNSET,
-    assignee: Annotated[
-        str | None | Unset,
-        Field(description="accountId of the assignee, NOT email or username. Pass null to leave unassigned. Wrapped as {'accountId': ...}."),
-    ] = UNSET,
-    reporter: Annotated[
-        str | None | Unset,
-        Field(description="accountId of the reporter. Pass null to reset to project default (may be substituted server-side). Wrapped as {'accountId': ...}."),
-    ] = UNSET,
+    description: Annotated[str | Unset, Field(description=_BRIEF_RULE)] = UNSET,
+    priority: Priority = UNSET,
+    assignee: Assignee = UNSET,
+    reporter: Reporter = UNSET,
     parent_key: Annotated[
         str | Unset,
-        Field(description="Parent issue key (e.g. 'STS-238'). For Epic Link on company-managed projects use custom_fields={'customfield_<id>': key} instead. Sent as fields.parent.key."),
-    ] = UNSET,
-    due_date: Annotated[
-        str | None | Unset,
-        Field(description="Due date YYYY-MM-DD. Pass null to clear. Sent as fields.duedate on the wire (Python param uses snake_case)."),
-    ] = UNSET,
-    environment: Annotated[
-        str | None | Unset,
-        Field(description="Free-text environment field (converted to ADF). Pass null to clear."),
-    ] = UNSET,
-    labels: Annotated[
-        list[str] | Unset,
-        Field(description="Label strings. Pass [] to clear (cannot be null)."),
-    ] = UNSET,
-    components: Annotated[
-        list[str] | Unset,
-        Field(description="Component names. Pass [] to clear. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    fix_versions: Annotated[
-        list[str] | Unset,
-        Field(description="Fix-version names. Pass [] to clear. Sent as fields.fixVersions on the wire. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    affects_versions: Annotated[
-        list[str] | Unset,
-        Field(description="Affects-version names. Sent as fields.versions on the wire. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    custom_fields: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="Map of customfield_NNNNN → value, merged flat into fields. Collisions with named params or wire-shape names (parent/assignee/...) are rejected fail-fast — use the named param instead."),
-    ] = UNSET,
-):
-    """Create a new issue. Description/environment are plain text (converted to ADF)."""
-    if description is not UNSET and isinstance(description, str):
-        validate_brief(description, get_client().brief_max)
-
-    local_vars = dict(locals())
-    sent = build_payload(
-        local_vars,
-        exclude=("project_key", "issue_type"),
-        rename={
-            "parent_key": "parent",
-            "due_date": "duedate",
-            "fix_versions": "fixVersions",
-            "affects_versions": "versions",
-        },
-        keep_null=(
-            "assignee", "reporter", "priority", "due_date", "environment",
+        Field(
+            description="Key of the parent issue. A company-managed project may need the field Epic "
+            "Link instead: pass its id in custom_fields."
         ),
+    ] = UNSET,
+    due_date: DueDate = UNSET,
+    environment: Environment = UNSET,
+    labels: Labels = UNSET,
+    components: Components = UNSET,
+    fix_versions: FixVersions = UNSET,
+    affects_versions: AffectsVersions = UNSET,
+    custom_fields: CustomFields = UNSET,
+) -> dict[str, Any]:
+    """Create an issue, and check that it has the fields as they were sent."""
+    if description is not UNSET:
+        require_brief(description, get_client().brief_max)
+    named = {
+        "project": project_key,
+        "issuetype": issue_type,
+        "summary": summary,
+        "description": description,
+        "parent": parent_key,
+    } | _shared_fields(
+        priority, assignee, reporter, due_date, environment, labels, components, fix_versions,
+        affects_versions,
     )
-    fields = prepare_issue_fields(sent)
-    fields["project"] = {"key": project_key}
-    fields["issuetype"] = {"name": issue_type}
+    fields = issue_fields(named, custom_fields)
 
     newest = f"project = {json.dumps(project_key)} AND creator = currentUser() ORDER BY created DESC"
-    created = get_client().post_object(
-        "/rest/api/3/issue",
-        json={"fields": fields},
-        look=f"{_read('SearchIssues', jql=newest)} shows the newest issues of this account, compare "
-        "the summary. The search lags behind: that it finds nothing does not prove that there is "
-        "nothing",
+    look = (
+        f"{_read('SearchIssues', jql=newest)} shows the newest issues of this account, compare the "
+        "summary. The search lags behind: that it finds nothing does not prove that there is nothing"
     )
+    created = get_client().post_object("/rest/api/3/issue", json={"fields": fields}, look=look)
     key = created.get("key")
     if not isinstance(key, str) or not key:
-        raise ValueError("Jira has created the issue, but its answer has no key")
+        raise ValueError(f"Jira has created the issue, but its answer has no key. {look}")
 
-    asked = {k: v for k, v in fields.items() if k not in ("project", "issuetype")}
+    asked = {name: value for name, value in fields.items() if name not in ("project", "issuetype")}
     with explained(
         lambda _: f"Issue {key} was created, do not create it again: only the check after it failed."
     ):
         received = get_client().get(
             f"/rest/api/3/issue/{key}", params={"fields": _fields_csv(asked)}
         )
-        verify_response(asked, received)
+        check_fields(asked, received)
     return created
 
 
 @server.op(jira_write)
 def update_issue(
     issue_key: PathId,
-    summary: Annotated[
-        str | Unset,
-        Field(description="New summary. Cannot be cleared — omit to leave unchanged."),
-    ] = UNSET,
+    summary: str | Unset = UNSET,
     description: Annotated[
-        str | None | Unset,
-        Field(description="Plain text (converted to ADF). Must contain <brief>summary</brief> when MCP_JIRA_BRIEF_MAX>0. Pass null to clear. Sent as fields.description."),
+        str | None | Unset, Field(description=f"{_BRIEF_RULE} null clears the description.")
     ] = UNSET,
-    priority: Annotated[
-        str | None | Unset,
-        Field(description="Priority name. Pass null to clear (where screen allows). Wrapped as {'name': ...}."),
-    ] = UNSET,
-    assignee: Annotated[
-        str | None | Unset,
-        Field(description="accountId. Pass null to unassign. NOTE: this also exists as a dedicated jira_execute.AssignIssue op; either works."),
-    ] = UNSET,
-    reporter: Annotated[
-        str | None | Unset,
-        Field(description="accountId. Pass null to reset to project default."),
-    ] = UNSET,
-    due_date: Annotated[
-        str | None | Unset,
-        Field(description="YYYY-MM-DD. Pass null to clear. Sent as fields.duedate."),
-    ] = UNSET,
-    environment: Annotated[
-        str | None | Unset,
-        Field(description="Plain text (converted to ADF). Pass null to clear."),
-    ] = UNSET,
-    labels: Annotated[
-        list[str] | Unset,
-        Field(description="Replace label list. Pass [] to clear."),
-    ] = UNSET,
-    components: Annotated[
-        list[str] | Unset,
-        Field(description="Component names. Pass [] to clear. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    fix_versions: Annotated[
-        list[str] | Unset,
-        Field(description="Fix-version names. Sent as fields.fixVersions. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    affects_versions: Annotated[
-        list[str] | Unset,
-        Field(description="Affects-version names. Sent as fields.versions. Wrapped as [{'name': ...}, ...]."),
-    ] = UNSET,
-    custom_fields: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="customfield_NNNNN map, flat-merged. Rejected if it contains 'resolution' — use transition_issue instead."),
-    ] = UNSET,
-):
-    """Update an issue. Only provided fields change. For resolution use TransitionIssue."""
-    if isinstance(custom_fields, dict) and "resolution" in custom_fields:
-        raise ToolError(
-            "Setting 'resolution' via update_issue is rejected — most Jira "
-            "workflows don't expose resolution on the edit-issue screen and "
-            "the field is silently dropped. Use jira_execute.TransitionIssue "
-            "(issue_key, transition_id, resolution=...) instead."
-        )
-    if description is not UNSET and isinstance(description, str):
-        validate_brief(description, get_client().brief_max)
+    labels: Labels = UNSET,
+    components: Components = UNSET,
+    fix_versions: FixVersions = UNSET,
+    affects_versions: AffectsVersions = UNSET,
+    priority: Priority = UNSET,
+    assignee: Assignee = UNSET,
+    reporter: Reporter = UNSET,
+    due_date: DueDate = UNSET,
+    environment: Environment = UNSET,
+    custom_fields: CustomFields = UNSET,
+) -> dict[str, Any]:
+    """Update an issue: only what is passed changes, and lists are replaced.
 
-    local_vars = dict(locals())
-    sent = build_payload(
-        local_vars,
-        exclude=("issue_key",),
-        rename={
-            "due_date": "duedate",
-            "fix_versions": "fixVersions",
-            "affects_versions": "versions",
-        },
-        keep_null=(
-            "assignee", "reporter", "priority", "due_date",
-            "description", "environment",
-        ),
+    The status and the resolution are changed by jira_execute.TransitionIssue.
+    """
+    if custom_fields is not UNSET and "resolution" in custom_fields:
+        raise ToolError(
+            "Nothing was sent: most projects drop a resolution from an update without an error. "
+            "Set it with jira_execute.TransitionIssue and its param resolution."
+        )
+    if custom_fields is not UNSET and "parent" in custom_fields:
+        raise ToolError("Nothing was sent: UpdateIssue does not change the parent of an issue.")
+    if description is not UNSET and description is not None:
+        require_brief(description, get_client().brief_max)
+    named = {"summary": summary, "description": description} | _shared_fields(
+        priority, assignee, reporter, due_date, environment, labels, components, fix_versions,
+        affects_versions,
     )
-    fields = prepare_issue_fields(sent)
+    fields = issue_fields(named, custom_fields)
     if not fields:
         return {"status": "ok", "note": "no fields to update"}
 
+    look = _read("GetIssue", issue_key=issue_key, fields=_fields_csv(fields))
     received = get_client().put_object(
         f"/rest/api/3/issue/{issue_key}",
         params={"returnIssue": "true", "expand": "names"},
         json={"fields": fields},
-        look=_read("GetIssue", issue_key=issue_key, fields=_fields_csv(fields)),
+        look=look,
     )
-    verify_response(fields, received)
+    with explained(lambda _: f"Jira has carried out the rest of the update. See {look}"):
+        check_fields(fields, received)
     return received
 
 
@@ -901,7 +891,7 @@ def transition_issue(
             received = get_client().get(
                 f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(body_fields)}
             )
-            verify_response(body_fields, received)
+            check_fields(body_fields, received)
 
 
 @server.op(jira_execute)

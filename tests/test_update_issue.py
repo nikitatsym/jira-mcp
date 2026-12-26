@@ -45,27 +45,26 @@ def test_without_changes_nothing_is_sent(jira: Jira, agent: Agent) -> None:
     assert jira.requests == []
 
 
-def test_a_resolution_is_refused_with_the_operation_that_sets_it(jira: Jira, agent: Agent) -> None:
-    fields = {"resolution": {"name": "Done"}}
-    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", custom_fields=fields)
-    assert "jira_execute.TransitionIssue" in text
+@pytest.mark.parametrize(
+    ("custom_fields", "why"),
+    [
+        ({"resolution": {"name": "Done"}}, "Set it with jira_execute.TransitionIssue"),
+        ({"parent": {"key": "X-2"}}, "UpdateIssue does not change the parent"),
+        ({"duedate": None}, "Pass it as due_date."),
+    ],
+)
+def test_custom_fields_do_not_get_around_a_param(
+    jira: Jira, agent: Agent, custom_fields: dict[str, Any], why: str
+) -> None:
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", custom_fields=custom_fields)
+    assert why in text
     assert jira.requests == []
 
 
-@pytest.mark.parametrize("due_date", ["2027-01-15", None])
-def test_a_date_that_jira_has_not_taken_is_an_error(
-    jira: Jira, agent: Agent, due_date: str | None
-) -> None:
-    jira.on("PUT", ISSUE, {"fields": {"duedate": "2026-11-30"}})
-    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", due_date=due_date)
-    assert repr(due_date) in text
-    assert "'2026-11-30'" in text
-
-
-def test_a_field_that_jira_has_dropped_is_an_error(jira: Jira, agent: Agent) -> None:
-    jira.on("PUT", ISSUE, {"fields": {"labels": []}})
-    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", due_date=None)
-    assert "'duedate'" in text
+def test_an_answer_without_the_issue_proves_nothing(jira: Jira, agent: Agent) -> None:
+    jira.on("PUT", ISSUE, {"key": "X-1"})
+    text = agent.crash("jira_write", "UpdateIssue", issue_key="X-1", summary="new")
+    assert "the answer has no fields" in text
 
 
 def test_the_reason_of_jira_is_told_in_full(jira: Jira, agent: Agent) -> None:

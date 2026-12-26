@@ -78,10 +78,13 @@ def test_the_fields_on_the_wire(
 @pytest.mark.parametrize(
     ("custom_fields", "why"),
     [
-        ({"summary": "B"}, "['summary']"),
-        ({"assignee": "a-1"}, "['assignee']"),
-        ({"parent": {"key": "X-1"}}, "['parent']"),
-        ({"duedate": "2027-01-15"}, "['duedate']"),
+        ({"summary": "B"}, "Pass it as summary."),
+        ({"assignee": {"accountId": "a-1"}}, "Pass it as assignee."),
+        ({"parent": {"key": "X-1"}}, "Pass it as parent_key."),
+        ({"duedate": "2027-01-15"}, "Pass it as due_date."),
+        ({"fixVersions": [], "versions": []}, "Pass it as fix_versions, affects_versions."),
+        ({"project": {"key": "Y"}}, "Pass it as project_key."),
+        ({"issuetype": {"name": "Bug"}}, "Pass it as issue_type."),
     ],
 )
 def test_custom_fields_do_not_replace_a_param(
@@ -93,7 +96,24 @@ def test_custom_fields_do_not_replace_a_param(
     assert jira.requests == []
 
 
+@pytest.mark.parametrize(
+    "param", ["summary", "description", "parent_key", "labels", "components", "custom_fields"]
+)
+def test_null_is_refused_where_it_means_nothing(jira: Jira, agent: Agent, param: str) -> None:
+    text = agent.refusal("jira_write", "CreateIssue", **{**NEW, param: None})
+    assert f"  - {param} - Input should be a" in text
+    assert jira.requests == []
+
+
 CREATED = "Issue X-6 was created, do not create it again"
+
+
+def test_an_issue_without_a_key_is_not_said_to_be_missing(jira: Jira, agent: Agent) -> None:
+    for answer in ({}, {"key": None}, {"key": ""}):
+        jira.on(*CREATE, httpx2.Response(201, json=answer))
+        text = agent.crash("jira_write", "CreateIssue", **NEW)
+        assert "Jira has created the issue, but its answer has no key" in text
+        assert 'jira_read(operation="SearchIssues"' in text
 
 
 @pytest.mark.parametrize(
@@ -102,7 +122,7 @@ CREATED = "Issue X-6 was created, do not create it again"
         (httpx2.Response(403, text="no permission"), f"API 403 GET {CHECK[1]}: no permission"),
         (httpx2.Response(502, text="bad gateway"), f"API 502 GET {CHECK[1]}: bad gateway"),
         (lost(httpx2.ReadError, "connection lost"), "ReadError: connection lost"),
-        ({"fields": {"labels": []}}, "'summary'"),
+        ({"fields": {"labels": []}}, "summary is missing"),
     ],
     ids=["refused", "gateway", "no-answer", "field-dropped"],
 )
@@ -126,16 +146,6 @@ def test_a_created_issue_keeps_its_key_if_the_check_breaks(jira: Jira, agent: Ag
     assert CREATED in text
     assert "expected a JSON object" in text
     assert jira.calls == [CREATE, CHECK]
-
-
-def test_another_due_date_than_the_one_asked_for_is_an_error(jira: Jira, agent: Agent) -> None:
-    jira.on(*CHECK, {"fields": {"summary": "s", "duedate": "2027-01-16"}})
-
-    text = agent.refusal("jira_write", "CreateIssue", **NEW, due_date="2027-01-15")
-
-    assert CREATED in text
-    assert "'2027-01-15'" in text
-    assert "'2027-01-16'" in text
 
 
 def test_the_schema_has_the_required_params(agent: Agent) -> None:

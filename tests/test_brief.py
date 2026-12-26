@@ -33,7 +33,7 @@ def test_each_instance_applies_its_own_limit(
     lax = accepting.client(mcp_jira_brief_max=8, jira_url="https://lax.example")
     with agent_of(strict) as one, agent_of(lax) as two:
         text = one.refusal("jira_write", operation, **params, description=EIGHT)
-        assert "<brief> too long: 8 chars, max 5" in text
+        assert "the <brief> has 8 characters, and this server takes 5" in text
         assert accepting.requests == []
 
         two.call("jira_write", operation, **params, description=EIGHT)
@@ -47,7 +47,7 @@ def test_a_description_without_a_brief_is_refused_unless_the_limit_is_0(
 ) -> None:
     with agent_of(accepting.client(mcp_jira_brief_max=7)) as agent:
         text = agent.refusal("jira_write", operation, **params, description=description)
-        assert "<brief>" in text
+        assert "needs a <brief>one-line summary</brief> of at most 7 characters" in text
         agent.call("jira_write", operation, **params)
     sent = accepting.sent("POST") + accepting.sent("PUT")
     assert [body["fields"].keys() & {"description"} for body in sent] == [set()]
