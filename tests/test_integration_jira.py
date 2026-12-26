@@ -152,10 +152,12 @@ def test_a_link_has_the_direction_that_the_help_tells(
     agent.call(
         "jira_write", "CreateIssueLink", type="Blocks", inward_issue=blocker, outward_issue=blocked
     )
+    # Not by the phrase: each Jira may have its own.
     [link] = agent.call("jira_read", "ListIssueLinks", issue_key=blocker)
-    assert (link["phrase"], link["other_key"]) == ("blocks", blocked)
-    [link] = agent.call("jira_read", "ListIssueLinks", issue_key=blocked)
-    assert (link["phrase"], link["other_key"]) == ("is blocked by", blocker)
+    assert (link["direction"], link["other_key"]) == ("outward", blocked)
+    [seen] = agent.call("jira_read", "ListIssueLinks", issue_key=blocked)
+    assert (seen["direction"], seen["other_key"]) == ("inward", blocker)
+    assert seen["id"] == link["id"]
 
     agent.call("jira_delete", "DeleteIssueLink", link_id=link["id"])
     assert agent.call("jira_read", "ListIssueLinks", issue_key=blocker) == []
