@@ -29,6 +29,7 @@ from pydantic_core import PydanticUndefined
 
 from . import tools as _tools_module
 from .client import APIError
+from .prepare import UncheckedIssueError
 from .registry import ROOT, UNSET, Unset
 
 mcp = MCPServer("jira")
@@ -92,7 +93,9 @@ def _error_text(exc: Exception) -> str:
 
 # What the caller can act on: bad input, an unreadable or unwritable file, a
 # refusal by Jira, no answer from it. Anything else is a bug.
-_EXPECTED_FAILURES = (ValueError, OSError, APIError, httpx.InvalidURL, httpx.RequestError)
+_EXPECTED_FAILURES = (
+    ValueError, OSError, APIError, UncheckedIssueError, httpx.InvalidURL, httpx.RequestError,
+)
 
 
 @contextlib.contextmanager

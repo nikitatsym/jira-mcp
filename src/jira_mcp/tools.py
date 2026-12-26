@@ -8,10 +8,12 @@ from contextvars import ContextVar
 from importlib.metadata import version
 from typing import Annotated, Any
 
+import httpx
 from pydantic import Field
 
-from .client import JiraClient
+from .client import APIError, JiraClient
 from .prepare import (
+    UncheckedIssueError,
     adf_to_text,
     build_payload,
     check_visibility,
@@ -569,11 +571,14 @@ def create_issue(
 
     verify_fields = {k: v for k, v in fields.items() if k not in ("project", "issuetype")}
     if verify_fields:
-        received = get_client().get(
-            f"/rest/api/3/issue/{issue_key}",
-            params={"fields": _fields_csv(verify_fields)},
-        )
-        verify_response(verify_fields, received)
+        try:
+            received = get_client().get(
+                f"/rest/api/3/issue/{issue_key}",
+                params={"fields": _fields_csv(verify_fields)},
+            )
+            verify_response(verify_fields, received)
+        except (ValueError, APIError, httpx.RequestError) as exc:
+            raise UncheckedIssueError(issue_key, exc) from exc
     return created
 
 

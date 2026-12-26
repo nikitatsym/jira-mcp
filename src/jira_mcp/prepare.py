@@ -170,6 +170,17 @@ def prepare_issue_fields(sent: dict) -> dict:
 # ── Verify-writes ───────────────────────────────────────────────────────────
 
 
+class UncheckedIssueError(Exception):
+    """An issue was created, but the check after it failed. Without the key a caller creates it again."""
+
+    def __init__(self, key: str, cause: Exception):
+        self.key = key
+        super().__init__(
+            f"Issue {key} was created, do not create it again. "
+            f"The check after it failed: {type(cause).__name__}: {cause}"
+        )
+
+
 def verify_response(
     sent_fields: dict,
     received_issue: dict | None,

@@ -6,7 +6,9 @@ import json
 
 import httpx
 import pytest
+from sandbox import create_test_issue
 
+from jira_mcp.prepare import UncheckedIssueError
 from jira_mcp.server import _build_params_model, _coerce_call
 from jira_mcp.tools import create_issue
 
@@ -125,13 +127,57 @@ class TestNegativeCases:
         assert "dedicated" in msg
 
 
+def _lost_connection(_request):
+    raise httpx.ConnectError("connection lost")
+
+
 class TestVerifyAfterCreate:
+    @pytest.mark.parametrize(
+        ("answer", "reason"),
+        [
+            pytest.param(
+                lambda _request: httpx.Response(502, text="bad gateway"),
+                "/rest/api/3/issue/MCPT-6 -> 502: bad gateway", id="refused",
+            ),
+            pytest.param(_lost_connection, "ConnectError: connection lost", id="no-answer"),
+            pytest.param(
+                lambda _request: httpx.Response(200, json={"fields": {"labels": []}}),
+                "dropped 'summary'", id="field-dropped",
+            ),
+        ],
+    )
+    def test_created_issue_keeps_its_key_when_the_check_fails(
+        self, mock_jira, call_tool, answer, reason
+    ):
+        def jira(request):
+            if request.method == "POST":
+                return httpx.Response(201, json={"key": "MCPT-6"})
+            return httpx.Response(204) if request.method == "DELETE" else answer(request)
+
+        mock_jira.handler(jira)
+        issue = {"project_key": "MCPT", "issue_type": "Task", "summary": "x"}
+
+        result = call_tool("jira_write", operation="CreateIssue", params=issue)
+
+        assert result.is_error is True
+        text = result.content[0].text
+        assert "Issue MCPT-6 was created, do not create it again" in text
+        assert reason in text
+
+        finalizers: list = []
+        with pytest.raises(UncheckedIssueError):
+            create_test_issue(finalizers.append, **issue)
+        for finalizer in finalizers:
+            finalizer()
+        last = mock_jira.requests[-1]
+        assert (last.method, last.url.path) == ("DELETE", "/rest/api/3/issue/MCPT-6")
+
     def test_silent_drop_raises(self, mock_jira):
         mock_jira.handler(_post_then_get(
             {"key": "MCPT-6"},
             drop_keys={"duedate"},
         ))
-        with pytest.raises(ValueError) as exc:
+        with pytest.raises(UncheckedIssueError) as exc:
             create_issue(
                 project_key="MCPT", issue_type="Task", summary="x",
                 due_date="2026-12-01",

@@ -11,14 +11,13 @@ import time
 
 import bootstrap
 import pytest
+from sandbox import create_test_issue
 
 from jira_mcp.tools import (
     add_comment,
     assign_issue,
-    create_issue,
     create_issue_link,
     delete_attachment,
-    delete_issue,
     delete_issue_link,
     download_attachment,
     get_issue,
@@ -51,9 +50,9 @@ def new_issue(project, request):
     """Create issues; each one is deleted after the test, whatever happens to the others."""
 
     def create(summary: str, **fields) -> str:
-        key = create_issue(project_key=project, issue_type="Task", summary=summary, **fields)["key"]
-        request.addfinalizer(lambda: delete_issue(issue_key=key))
-        return key
+        return create_test_issue(
+            request.addfinalizer, project_key=project, issue_type="Task", summary=summary, **fields
+        )
 
     return create
 
