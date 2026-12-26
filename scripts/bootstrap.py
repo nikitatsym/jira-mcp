@@ -88,6 +88,7 @@ def main() -> None:
 
     # If the answer is lost, only this summary tells the probe from the issues of others.
     summary = f"bootstrap probe {uuid.uuid4()} (auto-deleted)"
+    print(f"creating the issue {summary!r}", flush=True)
     fields = {"project": {"key": project_key}, "issuetype": {"name": "Task"}, "summary": summary}
     look = f"if the project has an issue {summary!r} now, delete it by hand"
     with _step(4, "cannot create an issue"):

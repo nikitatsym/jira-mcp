@@ -122,6 +122,21 @@ def test_probe_is_created_and_deleted(sandbox: Jira, capsys: pytest.CaptureFixtu
     assert len(summaries) == 2, "a lost probe could not be told from that of another run"
 
 
+def test_the_probe_is_named_before_it_is_created(
+    sandbox: Jira, capsys: pytest.CaptureFixture[str]
+) -> None:
+    printed = []
+
+    def created(_: httpx2.Request) -> httpx2.Response:
+        printed.append(capsys.readouterr().out)
+        return httpx2.Response(201, json={"key": "SBX-1"})
+
+    sandbox.on(*CREATE, created)
+    bootstrap.main()
+    [sent] = sandbox.sent("POST")
+    assert sent["fields"]["summary"] in printed[0]
+
+
 STEPS = [
     (AUTH, 2, "auth check failed"),
     (PROJECT, 3, "project 'SBX' not accessible"),
