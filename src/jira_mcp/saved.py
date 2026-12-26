@@ -67,10 +67,17 @@ def _is_clear(name: str, sent: Any) -> bool:
     return _comparable(name, sent) is not _UNCLEAR
 
 
+def _is_cleared(text: Any) -> bool:
+    # A text that was cleared Jira shows as a document without content.
+    return text is None or (
+        isinstance(text, dict) and text.get("type") == "doc" and text.get("content") == []
+    )
+
+
 def _difference(name: str, sent: Any, shown: Any) -> str | None:
     """How the value shown differs from the one sent, which has to be a clear one."""
     if name in _LONG_TEXTS:
-        return None if shown is None else "was to be None and is not"
+        return None if _is_cleared(shown) else "was to be None and is not"
     want, got = _comparable(name, sent), _comparable(name, shown)
     if got is _UNCLEAR:
         raise ValueError(f"the answer has a {name} that cannot be read")

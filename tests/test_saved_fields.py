@@ -19,7 +19,7 @@ STATE = {
 writes = pytest.mark.parametrize("operation", PARAMS)
 
 
-def _shows(jira: Jira, fields: dict[str, Any]) -> None:
+def shows(jira: Jira, fields: dict[str, Any]) -> None:
     issue = {"key": "X-1", "fields": {"summary": "s", **fields}}
     jira.on("POST", "/rest/api/3/issue", httpx2.Response(201, json={"key": "X-1"}))
     jira.on("GET", ISSUE, issue)
@@ -44,13 +44,14 @@ def _shows(jira: Jira, fields: dict[str, Any]) -> None:
         ({"description": "a"}, {"description": {"version": 1, "type": "doc", "content": []}}),
         ({"environment": "a"}, {"environment": {"version": 1, "type": "doc", "content": []}}),
         ({"environment": None}, {"environment": None}),
+        ({"environment": None}, {"environment": {"version": 1, "type": "doc", "content": []}}),
         ({"custom_fields": {"customfield_1": "X-9"}}, {"customfield_1": {"rewritten": True}}),
     ],
 )
 def test_what_jira_may_rewrite_is_no_error(
     jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any]
 ) -> None:
-    _shows(jira, shown)
+    shows(jira, shown)
     assert agent.call("jira_write", operation, **PARAMS[operation] | params)["key"] == "X-1"
 
 
@@ -69,6 +70,11 @@ def test_what_jira_may_rewrite_is_no_error(
         ({"components": []}, {"components": [{"name": "api"}]}, "components was to be [] and is ['api']"),
         ({"fix_versions": ["1.0"]}, {"fixVersions": []}, "fixVersions was to be ['1.0'] and is []"),
         ({"affects_versions": ["1"]}, {"versions": [{"name": "2"}]}, "versions was to be ['1'] and is ['2']"),
+        (
+            {"environment": None},
+            {"environment": {"type": "doc", "content": [{"type": "rule"}]}},
+            "environment was to be None and is not",
+        ),
         ({"environment": None}, {"environment": {"type": "doc"}}, "environment was to be None and is not"),
         ({"labels": ["a"]}, {"labels": ["A"]}, "labels was to be ['a'] and is ['A']"),
         ({"labels": []}, {"labels": ["a"]}, "labels was to be [] and is ['a']"),
@@ -82,7 +88,7 @@ def test_what_jira_may_rewrite_is_no_error(
 def test_another_value_than_the_one_sent_is_an_error(
     jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any], why: str
 ) -> None:
-    _shows(jira, shown)
+    shows(jira, shown)
     text = agent.refusal("jira_write", operation, **PARAMS[operation] | params)
     assert why in text
     assert STATE[operation] in text
@@ -90,17 +96,20 @@ def test_another_value_than_the_one_sent_is_an_error(
 
 def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Agent) -> None:
     child = {**PARAMS["CreateIssue"], "parent_key": "x-3"}
-    _shows(jira, {"parent": {"id": "3", "key": "X-3"}})
+    shows(jira, {"parent": {"id": "3", "key": "X-3"}})
     agent.call("jira_write", "CreateIssue", **child)
     for parent, shown in ((None, "None"), ({"key": "X-4"}, "'X-4'")):
-        _shows(jira, {"parent": parent})
+        shows(jira, {"parent": parent})
         text = agent.refusal("jira_write", "CreateIssue", **child)
         assert f"parent was to be 'x-3' and is {shown}" in text
         assert STATE["CreateIssue"] in text
 
-    _shows(jira, {"description": {"type": "doc"}})
-    text = agent.refusal("jira_write", "UpdateIssue", **PARAMS["UpdateIssue"], description=None)
-    assert "description was to be None and is not" in text
+    update = PARAMS["UpdateIssue"] | {"description": None}
+    shows(jira, {"description": {"type": "doc", "content": [{"type": "rule"}]}})
+    assert "description was to be None and is not" in agent.refusal("jira_write", "UpdateIssue", **update)
+    shows(jira, {"description": {"version": 1, "type": "doc", "content": []}})
+    answer = agent.call("jira_write", "UpdateIssue", **update)
+    assert answer["matched"] == ["summary", "description"]
 
 
 @writes
@@ -123,7 +132,7 @@ def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Ag
 def test_a_value_that_cannot_be_read_is_a_crash(
     jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any]
 ) -> None:
-    _shows(jira, shown)
+    shows(jira, shown)
     text = agent.crash("jira_write", operation, **PARAMS[operation], **params)
     [name] = shown
     assert f"ValueError: the answer has a {name} that cannot be read" in text
