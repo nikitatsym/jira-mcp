@@ -40,7 +40,7 @@ installs an old release and does not say so.
 | `JIRA_URL` | Needed. The address of the Jira site |
 | `JIRA_EMAIL` | Needed. The email address of the account |
 | `JIRA_TOKEN` | Needed. Its API token |
-| `MCP_JIRA_BRIEF_MAX` | The description of an issue needs a `<brief>one-line summary</brief>`. This is its limit in characters, 100 by default; with 0 no description needs one |
+| `MCP_JIRA_BRIEF_MAX` | Lists of issues show the `<brief>one-line summary</brief>` of a description, so a new description needs one. This is its limit in characters, 100 by default; with 0 no description needs one |
 | `SENTRY_DSN` or `GLITCHTIP_DSN` | Where [crashes](#errors) are reported. Without it they are only logged |
 
 `jira-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of
