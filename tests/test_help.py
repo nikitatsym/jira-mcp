@@ -1,7 +1,7 @@
 """Unit tests for `_build_help` — render, search filter, cross-group hint.
 
-Exercises the help renderer against the synthetic ops in conftest, not the
-real jira-mcp ops (whose annotations land in PR2). The four shape forms
+Exercises the help renderer against ops of its own, not the real jira-mcp ops.
+The four shape forms
 (`T`, `T?`, `T | None`, `T? | None`) are covered via dedicated helper fns.
 """
 

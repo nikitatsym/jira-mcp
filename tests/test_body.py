@@ -108,6 +108,7 @@ class TestCustomFieldsMerge:
             })
         assert "collide" in str(exc.value)
         assert "summary" in str(exc.value)
+        assert "due_date=" in str(exc.value)
 
     def test_shadow_wire_name(self):
         with pytest.raises(ValueError) as exc:

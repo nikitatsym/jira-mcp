@@ -153,7 +153,7 @@ def prepare_issue_fields(sent: dict) -> dict:
             raise ValueError(
                 f"custom_fields keys collide with explicit params: "
                 f"{sorted(collisions)}. Pass the value via the named param "
-                "(e.g. summary=, duedate=) instead of in custom_fields."
+                "(e.g. summary=, due_date=) instead of in custom_fields."
             )
         shadow = set(cf) & _RESHAPED_WIRE_NAMES
         if shadow:

@@ -2,7 +2,7 @@
 
 `operation='schema'` returns the per-op JSON Schema (`params={'op': ...}`)
 or the list of op names (`params={}`). Asserted against synthetic ops so
-the test doesn't bind to real jira-mcp op shapes (those arrive in PR2).
+the test doesn't bind to real jira-mcp op shapes.
 """
 
 from __future__ import annotations

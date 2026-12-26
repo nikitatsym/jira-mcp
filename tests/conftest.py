@@ -35,9 +35,9 @@ def pytest_configure(config):
 
 # ── Synthetic test ops ──────────────────────────────────────────────────────
 #
-# These exist purely to give server/help/schema something to chew on without
-# importing real tools.py. They aren't registered with MCPServer — tests reach
-# them directly through helper fixtures.
+# These give server/help/schema something to chew on that does not change with
+# the real tools. They aren't registered with MCPServer: tests reach them
+# directly through helper fixtures.
 
 
 _TEST_READ = Group("test_read", "Synthetic read group (test-only).")
