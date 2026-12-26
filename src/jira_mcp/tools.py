@@ -489,7 +489,8 @@ def create_issue(
     """Create an issue, then compare its summary, priority, assignee, reporter, parent, due date,
     labels, components and versions with what was sent.
 
-    Of the other fields it is only checked that Jira shows them: look at those that matter.
+    Of a description, an environment and custom fields it is only checked that Jira shows them. The
+    project, the issue type and a user that Jira picks itself are not checked.
     """
     if description is not UNSET:
         require_brief(description, get_client().brief_max)

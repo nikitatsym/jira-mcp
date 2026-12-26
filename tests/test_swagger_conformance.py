@@ -2,11 +2,12 @@
 
 Jira ignores a query param or a body field that it does not know and still answers 200, so a
 misspelled name would go unnoticed. Compared are the method, the path, the names of the query params
-and of the top-level fields of a body, and the values that a query param may have. Not compared:
+and of the top-level fields of a body, and the values of a Literal that is sent as a query param, if
+the documents have an enum for it. Not compared:
 
 - the names inside `fields` of an issue: only Jira itself lists them, at /rest/api/3/field;
 - a body that the caller hands over whole;
-- the values of a param that is changed on the way to the request;
+- the values of any other query param, such as a text or a flag;
 - whether the endpoint is the right one for the operation.
 
 The documents are copies, so that the check needs no network. To update one, run
@@ -744,7 +745,7 @@ def _literal_values(annotation: Any) -> frozenset[str]:
 
 
 def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
-    """For a value that it does not know, Jira quietly takes the default."""
+    """Only for a Literal that is sent as it is, and if the documents have an enum for the param."""
     findings: list[str] = []
     for op, calls in sorted(extract_ops().analyzed.items()):
         fn = OPERATIONS[op]
@@ -767,8 +768,7 @@ def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
                         f"values {extra} are not in the spec enum {sorted(enums[wire])}"
                     )
     assert not findings, (
-        f"{len(findings)} Literal(s) advertise values the spec enum lacks; Jira "
-        "silently substitutes its default for these:\n"
+        f"{len(findings)} Literal(s) advertise values the spec enum lacks:\n"
         + "\n".join(f"  {f}" for f in findings)
     )
 
