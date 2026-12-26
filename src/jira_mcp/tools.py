@@ -28,7 +28,7 @@ from .saved import (
     check_text,
     fields_of,
     id_of,
-    refuse_if_restricted,
+    restriction_of,
 )
 
 server = Server("jira", settings=Settings, client=JiraClient)
@@ -595,8 +595,8 @@ Restriction = Annotated[
 ]
 _COMMENT_REMEDY = (
     "If others may read it, restrict it with jira_write.UpdateComment and its param visibility, or "
-    "delete it with jira_delete.DeleteComment. A reply cannot be restricted: it has the visibility "
-    "of the comment that it answers"
+    "delete it with jira_delete.DeleteComment. A reply has the visibility of the comment that it "
+    "answers: restrict that one"
 )
 _WORKLOG_REMEDY = (
     "If others may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog"
@@ -643,19 +643,19 @@ def update_comment(
     body: PlainText,
     visibility: Annotated[
         OnlyFor | Unset,
-        Field(description="Who may read the comment. It may be omitted if everybody may."),
+        Field(description="Who may read the comment; if omitted, those who may now."),
     ] = UNSET,
 ) -> dict[str, Any]:
     """Replace the text of a comment.
 
-    A restricted comment is refused without visibility: Jira might open it to everybody. That of a
-    reply cannot be passed, since Jira gives a reply the visibility of the comment that it answers.
+    A reply has the visibility of the comment that it answers, and Jira refuses another one for it.
+    Changing that of the answered comment changes that of its replies.
     """
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is UNSET:
         with explained(lambda _: "The comment was not changed."):
             current = get_client().get(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}")
-            refuse_if_restricted(comment_id, current)
+            visibility = restriction_of(comment_id, current)
     else:
         payload["visibility"] = visibility
     look = _read_page(issue_key, "comment")

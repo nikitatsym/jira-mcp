@@ -161,14 +161,18 @@ def _is_as_asked(asked: Visibility, got: dict[str, Any]) -> bool:
     return isinstance(name, str) and name.casefold() == asked[key].casefold()
 
 
-def refuse_if_restricted(comment_id: str, comment: dict[str, Any]) -> None:
-    """A comment passes for open only if Jira shows it without the key `visibility`."""
+def restriction_of(comment_id: str, comment: dict[str, Any]) -> Visibility | Unset:
+    """Who may read a comment. It passes for open only if Jira shows it without the key `visibility`."""
     if id_of(comment) != comment_id:
         raise ValueError(f"the answer is not about the comment {comment_id}")
     if "visibility" not in comment:
-        return
+        return UNSET
+    shown = comment["visibility"]
+    if isinstance(shown, dict):
+        kind, identifier = shown.get("type"), shown.get("identifier")
+        if kind in ("role", "group") and isinstance(identifier, str) and identifier.strip():
+            return {"type": kind, "identifier": identifier}
     raise ToolError(
-        f"The comment {comment_id} is restricted to {comment['visibility']!r}, and it is not known "
-        "whether Jira keeps that if an update does not say it. Pass visibility. Jira refuses it for "
-        "a reply to another comment: edit a reply in Jira itself."
+        f"The comment {comment_id} has the visibility {shown!r}, which names no role and no group, so "
+        "it could not be checked that an update keeps it. Pass visibility."
     )

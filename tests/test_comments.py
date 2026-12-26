@@ -198,8 +198,48 @@ def test_an_open_comment_is_updated_without_visibility(
     assert jira.sent("PUT") == [{"body": adf("internal")}]
 
 
-@pytest.mark.parametrize("visibility", [ROLE, GROUP, {}, None])
-def test_a_restricted_comment_is_not_updated_without_visibility(
+SHOWN_ROLE = {**ROLE, "identifier": "Administrators"}
+SHOWN_GROUP = {**GROUP, "value": "staff"}
+kept = pytest.mark.parametrize("comment", [
+    {"id": "7", "visibility": SHOWN_ROLE},
+    {"id": "7", "visibility": SHOWN_GROUP},
+    {"id": "7", "visibility": SHOWN_ROLE, "parentId": 6},
+], ids=["role", "group", "reply"])
+
+
+@kept
+def test_an_update_without_visibility_keeps_the_restriction(
+    jira: Jira, agent: Agent, comment: dict[str, Any]
+) -> None:
+    jira.on(*READ, comment)
+    jira.on(*PUT, comment)
+
+    assert agent.call("jira_write", "UpdateComment", **_params("UpdateComment")) == comment
+
+    assert jira.calls == [READ, PUT]
+    assert jira.sent("PUT") == [{"body": adf("internal")}]
+
+
+@kept
+@pytest.mark.parametrize("shown", [{}, {"visibility": {"type": "role", "identifier": "Users"}}])
+def test_a_restriction_that_an_update_has_lost_is_an_error(
+    jira: Jira, agent: Agent, comment: dict[str, Any], shown: dict[str, Any]
+) -> None:
+    jira.on(*READ, comment)
+    jira.on(*PUT, {"id": "7", **shown})
+
+    text = agent.refusal("jira_write", "UpdateComment", **_params("UpdateComment"))
+
+    assert "Others may be able to read the text with the id 7" in text
+    assert STATE["UpdateComment"] in text
+    assert REMEDY["UpdateComment"] in text
+
+
+@pytest.mark.parametrize(
+    "visibility",
+    [{}, None, "role", ROLE, {**SHOWN_ROLE, "type": "user"}, {**SHOWN_ROLE, "identifier": " "}],
+)
+def test_a_comment_with_an_unknown_restriction_is_not_updated_without_visibility(
     jira: Jira, agent: Agent, visibility: Any
 ) -> None:
     jira.on(*READ, {"id": "7", "visibility": visibility})
@@ -207,7 +247,7 @@ def test_a_restricted_comment_is_not_updated_without_visibility(
 
     text = agent.refusal("jira_write", "UpdateComment", **_params("UpdateComment"))
 
-    assert "The comment 7 is restricted to" in text
+    assert "The comment 7 has the visibility" in text
     assert "Pass visibility." in text
     assert "The comment was not changed." in text
     assert jira.calls == [READ]
