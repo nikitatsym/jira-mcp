@@ -137,7 +137,9 @@ The sandbox is `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN` and `JIRA_TEST_PROJECT`, t
 four from the environment if it has `JIRA_TEST_PROJECT`, otherwise all four from `tests/.env`, which git
 ignores. The project needs the issue type Task with environment, labels, due date and priority on its
 screens, at least two priorities, a transition to another status without required fields, the link type
-Blocks, and an account that may assign, be assigned, comment, attach, link and delete.
+Blocks, a Scrum board with an active or future sprint, the field Sprint on the screen for new issues,
+and an account with the project role Administrators that may assign, be assigned, comment, attach, link,
+log work and delete.
 
 `tests/test_swagger_conformance.py` compares the requests of all operations with Atlassian's
 specifications in `tests/specs/`, and tells how to update these.

@@ -4,15 +4,17 @@ Without a sandbox they fail before the first request.
 """
 
 import hashlib
+import time
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import bootstrap
 import pytest
 from conftest import STARTED_WITH, Agent, agent_of
-from sandbox import SandboxClient
+from sandbox import ISSUES, SandboxClient
 
 pytestmark = pytest.mark.integration
 
@@ -26,14 +28,19 @@ def env() -> dict[str, str]:
 
 
 @pytest.fixture
-def agent(env: dict[str, str]) -> Iterator[Agent]:
-    """An agent of the sandbox; its issues are deleted after the session has ended."""
+def client(env: dict[str, str]) -> Iterator[SandboxClient]:
+    """For what the server does not offer; the issues of the test are deleted at its end."""
     client = SandboxClient(settings=bootstrap.sandbox_settings(env))
     try:
-        with agent_of(client) as calls:
-            yield calls
+        yield client
     finally:
         client.delete_created()
+
+
+@pytest.fixture
+def agent(client: SandboxClient) -> Iterator[Agent]:
+    with agent_of(client) as calls:
+        yield calls
 
 
 @pytest.fixture
@@ -84,6 +91,63 @@ def test_due_date_is_set_and_cleared(agent: Agent, issue: str) -> None:
         assert _field(agent, issue, "duedate") == due_date
 
 
+def test_texts_are_cleared(agent: Agent, new_issue: Callable[..., str]) -> None:
+    key = new_issue("texts", description="<brief>text</brief>", environment="staging")
+    cleared = {"description": None, "environment": None}
+    answer = agent.call("jira_write", "UpdateIssue", issue_key=key, **cleared)
+    assert answer == {"key": key, "matched": ["description", "environment"], "not_compared": []}
+
+
+def _document(*pieces: tuple[str, bool]) -> dict[str, Any]:
+    texts = [
+        {"type": "text", "text": text, **({"marks": [{"type": "strong"}]} if bold else {})}
+        for text, bold in pieces
+    ]
+    return {"version": 1, "type": "doc", "content": [{"type": "paragraph", "content": texts}]}
+
+
+def test_every_list_shows_the_brief_as_plain_text(
+    agent: Agent, client: SandboxClient, env: dict[str, str], new_issue: Callable[..., str]
+) -> None:
+    project = env["JIRA_TEST_PROJECT"]
+    [board, *_] = [
+        board
+        for board in agent.call("jira_read", "ListBoards", project_key=project)["values"]
+        if board["type"] == "scrum"
+    ]
+    sprints = agent.call("jira_read", "ListSprints", board_id=board["id"], state="active,future")
+    sprint = sprints["values"][0]["id"]
+    [field] = [f["id"] for f in agent.call("jira_read", "ListFields") if f["name"] == "Sprint"]
+
+    def three(**where: Any) -> dict[str, str | None]:
+        """The keys of an issue with a brief, of one partly bold and of one without the tag."""
+        plain = new_issue("plain", description="<brief>Login fails</brief>\nMore.", **where)
+        bold, none = new_issue("bold", **where), new_issue("none", **where)
+        pieces = ("<brief>Login ", False), ("fails", True), (" after a reset</brief>", False)
+        for key, document in ((bold, _document(*pieces)), (none, _document(("no tag", False)))):
+            fields = {"description": document}
+            client.put(f"{ISSUES}/{key}", json={"fields": fields}, look="")
+        return {plain: "Login fails", bold: "Login fails after a reset", none: None}
+
+    in_backlog, in_sprint = three(), three(custom_fields={field: sprint})
+
+    def briefs(operation: str, among: dict[str, str | None], **params: Any) -> dict[str, str | None]:
+        rows = agent.call("jira_read", operation, limit=100, **params)["issues"]
+        assert not any("description" in row for row in rows)
+        return {row["key"]: row["brief"] for row in rows if row["key"] in among}
+
+    assert briefs("GetBoardBacklog", in_backlog, board_id=board["id"]) == in_backlog
+    assert briefs("GetSprintIssues", in_sprint, sprint_id=sprint) == in_sprint
+
+    both = in_backlog | in_sprint
+    jql = f"key in ({', '.join(both)})"
+    # A new issue is found only after a while.
+    until = time.monotonic() + 60
+    while (found := briefs("SearchIssues", both, jql=jql)) != both and time.monotonic() < until:
+        time.sleep(1)
+    assert found == both
+
+
 def test_assign_self_then_unassign(agent: Agent, issue: str) -> None:
     me = agent.call("jira_read", "GetMyself")["accountId"]
     agent.call("jira_execute", "AssignIssue", issue_key=issue, account_id=me)
@@ -96,6 +160,58 @@ def test_comment_round_trip(agent: Agent, issue: str) -> None:
     added = agent.call("jira_write", "AddComment", issue_key=issue, body="integration comment")
     [comment] = agent.call("jira_read", "GetIssueComments", issue_key=issue)["comments"]
     assert (comment["id"], comment["body"]) == (added["id"], "integration comment")
+
+
+def test_an_edit_keeps_who_may_read_a_comment(
+    agent: Agent, client: SandboxClient, issue: str
+) -> None:
+    only = {"type": "role", "value": "Administrators"}
+    comment = agent.call("jira_write", "AddComment", issue_key=issue, body="one", visibility=only)
+    reply = client.post_object(
+        f"{ISSUES}/{issue}/comment",
+        json={"body": _document(("reply", False)), "parentId": comment["id"], "visibility": only},
+        look="",
+    )
+    for changed in (comment, reply):
+        params = {"issue_key": issue, "comment_id": changed["id"], "body": "two"}
+        agent.call("jira_write", "UpdateComment", **params)
+
+    shown = agent.call("jira_read", "GetIssueComments", issue_key=issue)["comments"]
+    assert [(row["id"], row["body"]) for row in shown] == [(comment["id"], "two"), (reply["id"], "two")]
+    assert all(row["visibility"].items() >= only.items() for row in shown)
+
+
+def test_a_worklog_is_shown_as_it_was_added(agent: Agent, new_issue: Callable[..., str]) -> None:
+    key = new_issue("worklog", custom_fields={"timetracking": {"originalEstimate": "4h"}})
+    only = {"type": "role", "value": "Administrators"}
+    params = {"time_spent": "1h 30m", "started": "2026-06-08T10:00:00+02:00", "visibility": only}
+    added = agent.call("jira_write", "AddWorklog", issue_key=key, **params)
+
+    [worklog] = _field(agent, key, "worklog")["worklogs"]
+    assert (worklog["id"], worklog["timeSpentSeconds"]) == (added["id"], 5400)
+    started = datetime.strptime(worklog["started"], "%Y-%m-%dT%H:%M:%S.%f%z")
+    assert started == datetime.fromisoformat(params["started"])
+    assert worklog["visibility"].items() >= only.items()
+    assert _field(agent, key, "timetracking")["remainingEstimateSeconds"] == 9000
+
+    agent.call("jira_delete", "DeleteWorklog", issue_key=key, worklog_id=added["id"])
+    assert _field(agent, key, "timetracking")["remainingEstimateSeconds"] == 14400
+
+
+def test_a_comment_on_a_transition_is_added_or_refused(agent: Agent, issue: str) -> None:
+    offered = agent.call("jira_read", "GetIssueTransitions", issue_key=issue)["transitions"]
+    before = _field(agent, issue, "status")["id"]
+    onward = next(t for t in offered if t["to"]["id"] != before)
+    params = {"issue_key": issue, "transition_id": onward["id"], "comment": "moved"}
+
+    if onward["hasScreen"]:
+        agent.call("jira_execute", "TransitionIssue", **params)
+    else:
+        text = agent.refusal("jira_execute", "TransitionIssue", **params)
+        assert "has no screen, and then Jira drops a comment" in text
+
+    assert (_field(agent, issue, "status")["id"] != before) == onward["hasScreen"]
+    assert _field(agent, issue, "comment")["total"] == int(onward["hasScreen"])
 
 
 def test_transition_changes_the_status(agent: Agent, issue: str) -> None:
@@ -128,13 +244,14 @@ def test_priority_change_is_applied(agent: Agent, issue: str) -> None:
 
 def test_attachment_upload_download_delete(agent: Agent, issue: str, tmp_path: Path) -> None:
     payload = bytes(range(256)) * 3
-    source = tmp_path / "report 1.bin"
+    name = "\u043e\u0442\u0447\u0451\u0442 1.bin"
+    source = tmp_path / name
     source.write_bytes(payload)
     file = {"file": source.as_uri()}
 
     [uploaded] = agent.call("jira_write", "UploadAttachment", issue_key=issue, attachment=file)
     [listed] = agent.call("jira_read", "ListAttachments", issue_key=issue)
-    assert (listed["id"], listed["filename"]) == (uploaded["id"], "report 1.bin")
+    assert (listed["id"], listed["filename"]) == (uploaded["id"], name)
 
     answer = agent.call("jira_read", "DownloadAttachment", attachment_id=listed["id"])
     assert Path.from_uri(answer["file"]).read_bytes() == payload
