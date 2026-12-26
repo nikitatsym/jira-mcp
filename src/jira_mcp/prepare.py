@@ -35,18 +35,32 @@ def text_to_adf(text: str) -> dict[str, Any]:
     return {"version": 1, "type": "doc", "content": paragraphs}
 
 
-def adf_to_text(node: Any) -> str:
-    """The texts of a document, a line each."""
-    return "\n".join(_texts(node))
+_ONE_TEXT = ("paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption")
+"""The nodes whose content is the pieces of one text; it may be empty."""
 
 
-def _texts(node: Any) -> list[str]:
-    if isinstance(node, list):
-        return [text for child in node for text in _texts(child)]
-    if not isinstance(node, dict):
-        return []
-    own = [node["text"]] if node.get("type") == "text" else []
-    return own + _texts(node.get("content"))
+def plain_text(body: Any) -> str:
+    """The text of a document or a node of it; [media] and the like stand for what has none."""
+    if isinstance(body, str):
+        return body
+    if isinstance(body, dict):
+        return _text_of(body)
+    raise ValueError("a part of the text is no object")
+
+
+def _text_of(node: dict[str, Any]) -> str:
+    kind, content = node.get("type"), node.get("content")
+    if isinstance(content, list):
+        return ("" if kind in _ONE_TEXT else "\n").join(plain_text(child) for child in content)
+    if kind in _ONE_TEXT:
+        return ""
+    if kind == "hardBreak":
+        return "\n"
+    attrs = node.get("attrs")
+    shown = attrs if isinstance(attrs, dict) else {}
+    # A mention has its name in attrs.text, a card its link in attrs.url.
+    found = (node.get("text"), shown.get("text"), shown.get("url"))
+    return next((text for text in found if isinstance(text, str)), f"[{kind}]")
 
 
 def jira_time(moment: datetime) -> str:

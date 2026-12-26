@@ -9,7 +9,7 @@ from typing import Any
 from mcp_plinth import ToolError
 
 from .outcome import explained
-from .prepare import adf_to_text
+from .prepare import plain_text
 from .saved import fields_of, id_of
 
 ISSUE_FIELDS = "assignee,issuetype,key,labels,priority,status,summary,updated"
@@ -91,8 +91,8 @@ def comment(row: dict[str, Any]) -> dict[str, Any]:
     short = only("author", "created", "updated", "body", "visibility", "jsdPublic")(row)
     if "author" in row:
         short["author"] = _name(row["author"], "displayName")
-    if (body := row.get("body")) is not None:
-        text = body if isinstance(body, str) else adf_to_text(body)
+    if row.get("body") is not None:
+        text = plain_text(row["body"])
         short["body"] = text[:_PREVIEW]
         if len(text) > _PREVIEW:
             short["truncated"] = True

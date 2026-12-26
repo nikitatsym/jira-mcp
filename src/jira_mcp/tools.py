@@ -214,8 +214,9 @@ def get_issue(
 def get_issue_comments(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
     """Get the first comments of an issue, with the first 200 characters of each.
 
-    truncated marks a longer one: GetIssue with fields="comment" gets those of its page whole. If
-    total is more than what is shown, the others cannot be listed here: raise limit or look in Jira.
+    truncated marks a longer one, and [media] and the like stand for what is no text: GetIssue with
+    fields="comment" gets those of its page whole. If total is more than what is shown, the others
+    cannot be listed here: raise limit or look in Jira.
     """
     found = get_client().get(
         f"/rest/api/3/issue/{issue_key}/comment", params={"maxResults": limit}

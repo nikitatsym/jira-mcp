@@ -120,6 +120,52 @@ def test_a_status_and_a_field_have_only_what_jira_sends(jira: Jira, agent: Agent
     assert agent.call("jira_read", "ListFields") == [{"id": "a", "custom": False}, {"id": "b"}]
 
 
+def _paragraph(*nodes: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "paragraph", "content": list(nodes)}
+
+
+def _text(text: str, *marks: str) -> dict[str, Any]:
+    return {"type": "text", "text": text, "marks": [{"type": mark} for mark in marks]}
+
+
+MENTION = {"type": "mention", "attrs": {"id": "a-1", "text": "@Jane"}}
+CARD = {"type": "inlineCard", "attrs": {"url": "https://x.example/1"}}
+MEDIA = {"type": "mediaSingle", "content": [{"type": "media", "attrs": {"id": "1", "type": "file"}}]}
+
+
+@pytest.mark.parametrize(
+    ("nodes", "text"),
+    [
+        ([_paragraph(_text("a "), _text("bold", "strong"), _text(" word"))], "a bold word"),
+        ([_paragraph(MENTION, _text(" review "), CARD)], "@Jane review https://x.example/1"),
+        ([_paragraph(_text("a"), {"type": "hardBreak"}, _text("b"))], "a\nb"),
+        ([_paragraph(_text("a")), _paragraph(), {"type": "paragraph"}, _paragraph(_text("b"))], "a\n\n\nb"),
+        ([{"type": "bulletList", "content": [{"type": "listItem", "content": [_paragraph(_text(item))]}
+                                             for item in "ab"]}], "a\nb"),
+        ([MEDIA], "[media]"),
+        ([_paragraph(_text("see")), MEDIA], "see\n[media]"),
+        ([_paragraph({"type": "mention", "attrs": {"id": "a-1"}})], "[mention]"),
+        ([{"type": "blockCard", "attrs": {"data": {}}}, {"type": "rule"}], "[blockCard]\n[rule]"),
+        ([_paragraph({"type": "text"}, {"type": "text", "text": 5})], "[text][text]"),
+    ],
+)
+def test_a_preview_has_all_pieces_of_a_comment(
+    jira: Jira, agent: Agent, nodes: list[dict[str, Any]], text: str
+) -> None:
+    body = {"type": "doc", "version": 1, "content": nodes}
+    jira.on("GET", f"{ISSUE}/comment", {"comments": [{"id": "7", "body": body}]})
+    answer = agent.call("jira_read", "GetIssueComments", issue_key="X-1")
+    assert answer == {"comments": [{"id": "7", "body": text}]}
+
+
+def test_a_comment_whose_text_cannot_be_read_is_named(jira: Jira, agent: Agent) -> None:
+    for body in (5, {"type": "doc", "content": [None]}):
+        jira.on("GET", f"{ISSUE}/comment", {"comments": [{"id": "7"}, {"id": "8", "body": body}]})
+        text = agent.crash("jira_read", "GetIssueComments", issue_key="X-1")
+        assert "a part of the text is no object" in text
+        assert "This is about comments[1] of the answer." in text
+
+
 def test_a_cut_comment_and_a_restricted_one_are_marked(jira: Jira, agent: Agent) -> None:
     jira.on("GET", f"{ISSUE}/comment", COMMENTS)
     assert agent.call("jira_read", "GetIssueComments", issue_key="X-1", limit=2) == SHORT_COMMENTS
