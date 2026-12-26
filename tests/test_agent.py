@@ -143,7 +143,7 @@ def test_a_success_comes_as_jira_has_sent_it(jira: Jira, agent: Agent) -> None:
 
 
 def test_instances_in_one_process_do_not_mix(jira: Jira) -> None:
-    """A host serves several: each call has the address, the credential and the limit of its own."""
+    """A host serves several: each call has the address and the credential of its own."""
     both_called = threading.Barrier(2, timeout=20)
     fails = {"first.example"}
 

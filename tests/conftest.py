@@ -134,7 +134,7 @@ def text_of(result: CallToolResult) -> str:
 
 
 @contextmanager
-def agent_of(client: JiraClient | None, server: Server[Any, Any] = server) -> Iterator[Agent]:
+def agent_of(client: JiraClient | None, server: Server[JiraClient] = server) -> Iterator[Agent]:
     """An agent whose session lives in a background event loop, so that tests stay synchronous."""
     with (
         start_blocking_portal() as portal,
