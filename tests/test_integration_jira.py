@@ -1,8 +1,6 @@
-"""End-to-end integration tests against the Jira Cloud sandbox, through MCP.
+"""The server against a sandbox in Jira Cloud, through MCP: see README, Development.
 
-They create, change and delete issues in JIRA_TEST_PROJECT. Run them via
-`npm run test:integration` or `uv run pytest tests/ -m integration`; without
-the sandbox variables they fail before the first request.
+Without a sandbox they fail before the first request.
 """
 
 import hashlib

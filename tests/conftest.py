@@ -18,9 +18,10 @@ from mcp_plinth.testing import Session, connect
 from jira_mcp import JiraClient, Settings
 from jira_mcp.tools import server
 
-# The environment may name a working Jira, and the place where a live server reports its crashes.
-# Only the integration tests look at what it was, for the sandbox.
 STARTED_WITH = dict(os.environ)
+"""Where the integration tests may find the sandbox."""
+
+# These may name a working Jira, and the place where a live server reports its crashes.
 _NOT_FOR_TESTS = {*Settings.model_fields, "jira_test_project", "sentry_dsn", "glitchtip_dsn"}
 for _name in [name for name in os.environ if name.lower() in _NOT_FOR_TESTS]:
     del os.environ[_name]

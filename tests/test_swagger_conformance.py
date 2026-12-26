@@ -1,36 +1,21 @@
-"""Conformance check: every hand-written API call matches Atlassian's OpenAPI spec.
+"""The requests in the source of the operations, compared with Atlassian's OpenAPI documents.
 
-Jira silently ignores query params and body fields it does not know, so a
-misspelled name is an invisible bug: the call still returns 200 and the filter
-simply never applies. Neither the type system nor the integration suite can see
-that class of typo, so this test reads every operation of `server.operations`
-off its own AST and asserts each call's method, path, query-param names and
-top-level body-field names against Atlassian's published OpenAPI 3 documents.
+Jira ignores a query param or a body field that it does not know and still answers 200, so a
+misspelled name would go unnoticed. Compared are the method, the path, the names of the query params
+and of the top-level fields of a body, and the values that a query param may have. Not compared:
 
-The specs are vendored gzipped under `tests/specs/` instead of fetched at test
-time: this check belongs in the default `dev.py check` gate that runs on every
-commit, and a gate that needs the network fails offline. Refresh a copy with
-`curl -sSL <url> | gzip -9 > <file>` from its upstream document:
+- the names inside `fields` of an issue: only Jira itself lists them, at /rest/api/3/field;
+- a body that the caller hands over whole;
+- the values of a param that is changed on the way to the request;
+- whether the endpoint is the right one for the operation.
+
+The documents are copies, so that the check needs no network. To update one, run
+`curl -sSL <url> | gzip -9 > <file>`:
 
     https://developer.atlassian.com/cloud/jira/platform/swagger-v3.v3.json
         -> tests/specs/jira-platform-v3.json.gz
     https://developer.atlassian.com/cloud/jira/software/swagger.v3.json
         -> tests/specs/jira-software-v3.json.gz
-
-Stated limits of the oracle, none of which can produce a false pass on a name
-this test does claim to check:
-
-- The names *inside* the `fields` envelope on issue create/update/transition
-  are Jira field ids (`duedate`, `fixVersions`, ...) served as runtime metadata
-  by `/rest/api/3/field`, and the spec types the envelope as a free-form
-  object, so only the envelope key itself is checked.
-- A payload the caller hands over whole is opaque: its keys are the caller's,
-  not ours, so body comparison stands down for it. Query params are always ours
-  to spell, so an opaque `params=` blocks the op instead.
-- Enum checking maps an arg to its wire name best-effort (dict literals and
-  subscript assigns); an arg whose value is transformed on the way to the wire
-  stays unmapped and is not enum-checked, and spec enums are read off the
-  parameter schema without resolving refs or compositions.
 """
 
 from __future__ import annotations
@@ -54,27 +39,18 @@ from mcp_plinth import UNSET
 from jira_mcp import tools
 from jira_mcp.tools import server
 
-# Ops whose call shape the extractor below cannot read. ONLY code shapes belong
-# here - never a name mismatch, which is the whole point of this test.
+# Operations whose code the extractor cannot read, never those with a name that does not match.
 UNANALYZABLE_OK: dict[str, str] = {
-    # check() carries no path of its own: it is the client's startup probe, and
-    # the endpoint it hits is GetMyself's, checked in its own right.
-    "jira_version": "calls the pathless client.check()",
+    "jira_version": "client.check() makes the request, the same as GetMyself",
 }
 
-# Ops with no wire call of their own: they only drive other registered ops,
-# whose calls are checked in their own right.
+# Operations that only call others, which are checked themselves.
 NO_WIRE_CALL_OK: frozenset[str] = frozenset()
 
-# Ops making one call whose endpoint is deliberately absent from the published
-# spec: op -> (method, path, reason). Reviewed entries only; the tests fail if
-# the op stops making exactly that call or the endpoint reappears in the spec.
+# Operations whose endpoint the documents leave out: its method, its path and the reason.
 SPEC_GAPS: dict[str, tuple[str, str, str]] = {}
 
-# Atlassian splits the API across two documents: the platform one owns
-# /rest/api/3, the Jira Software one owns /rest/agile/1.0. Their component
-# schemas are document-local and collide by name, so each document's endpoints
-# are indexed against its own schemas and the paths are asserted disjoint.
+# Schemas of the same name differ between the two, so each document is read with its own.
 _SPEC_FILES = (
     Path(__file__).parent / "specs" / "jira-platform-v3.json.gz",
     Path(__file__).parent / "specs" / "jira-software-v3.json.gz",
@@ -98,14 +74,11 @@ _CLIENT_DATA = frozenset({"brief_max"})
 _BODY_KWARGS = {"json": "json", "files": "form"}
 _NO_PAYLOAD_KWARGS = frozenset({"look"})
 
-# The client factory the extractor already models; its own source trips the
-# wire marker below. Everything else that reaches the marker inside a helper is
-# a wire call hiding from the check.
+# The marker below is in its source too, but the extractor knows it.
 _PLUMBING = frozenset({"get_client"})
 # Of httpx2 only the types of answers and errors are no way to make a request.
 _WIRE_MARKER = re.compile(r"get_client\(|httpx2\.(?!Response\b|\w*Error\b)")
 
-# The operations by the name of their function.
 OPERATIONS = {op.run.__name__: op.run for op in server.operations}
 
 # Statically unknown payload: an object the caller hands over whole.
@@ -114,8 +87,7 @@ _OPAQUE: None = None
 
 @functools.cache
 def _hits_wire(target: Callable[..., Any]) -> bool:
-    # getsource failing here is a loud test error by design: an unreadable
-    # helper cannot be assumed clean.
+    # That getsource fails here is wanted: a helper that cannot be read may make requests.
     return bool(_WIRE_MARKER.search(inspect.getsource(target)))
 
 
@@ -129,13 +101,11 @@ class _WireCall:
     # Body names per media kind; None where the payload is opaque.
     json_body: frozenset[str] | None
     form_body: frozenset[str] | None
-    # Sources of actual top-level JSON properties, resolved with this call's
-    # payload expression instead of every dictionary in the operation.
+    # The param that each top-level field of the JSON body comes from.
     json_sources: dict[str, str | object]
 
 
-# Stand-in for a call the extractor gave up on; dropped with the rest once the
-# op is marked unreadable.
+# For a call that the extractor gave up on; nobody sees it, since the operation is blocked.
 _UNREADABLE = _WireCall("", "", frozenset(), frozenset(), frozenset(), {})
 
 
@@ -149,9 +119,6 @@ def _is_call_to(node: ast.AST | None, name: str) -> TypeGuard[ast.Call]:
 
 def _freeze(names: set[str] | None) -> frozenset[str] | None:
     return None if names is None else frozenset(names)
-
-
-# -- AST extraction ---------------------------------------------------------
 
 
 class _OpExtractor:
@@ -215,8 +182,7 @@ class _OpExtractor:
         return isinstance(node.func, ast.Attribute) and self._is_client(node.func.value)
 
     def _check_bound_clients(self, reached: set[int]) -> None:
-        """A bound client going anywhere but `<client>.verb(...)` takes the
-        calls it makes out of this extractor's sight."""
+        """Block a client that is handed on: the extractor cannot see what is called there."""
         for node in self._walk():
             if not isinstance(node, ast.Name) or node.id not in self.clients:
                 continue
@@ -229,7 +195,7 @@ class _OpExtractor:
         if name in _PLUMBING:
             return
         target = getattr(tools, name, None)
-        # Registered ops another op drives are checked in their own right.
+        # An operation that another one calls is checked itself.
         if not inspect.isfunction(target) or name in OPERATIONS:
             return
         if _hits_wire(target):
@@ -243,8 +209,6 @@ class _OpExtractor:
         if self.blocked is None:
             self.blocked = reason
 
-    # -- literals -----------------------------------------------------------
-
     def _const_str(self, node: ast.expr | None) -> str:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return node.value
@@ -256,8 +220,6 @@ class _OpExtractor:
             self._block("dict literal uses ** unpacking")
             return set()
         return {self._const_str(k) for k in node.keys}
-
-    # -- name derivation ----------------------------------------------------
 
     def _payload(self, value: ast.expr | None) -> set[str] | None:
         if value is None or (isinstance(value, ast.Constant) and value.value is None):
@@ -305,15 +267,12 @@ class _OpExtractor:
         if isinstance(node.func, ast.Attribute) and _is_named(node.func.value, name):
             self._block(f"{name}.{node.func.attr}() mutates the payload")
             return
-        # The wire call is where the payload is meant to go; anything else
-        # could put a name on the wire.
+        # Anything but the request itself could add a name.
         if self._is_client_call(node):
             return
         arguments = [*node.args, *(kw.value for kw in node.keywords)]
         if any(_is_named(argument, name) for argument in arguments):
             self._block(f"{name!r} is handed to another call, which could add keys")
-
-    # -- call shapes --------------------------------------------------------
 
     def _from_client(self, node: ast.Call, verb: str) -> _WireCall:
         if verb not in _CLIENT_VERBS:
@@ -335,8 +294,7 @@ class _OpExtractor:
             if kw.arg == "params":
                 names = self._payload(kw.value)
                 if names is None:
-                    # Query names are ours to spell whatever the caller passes,
-                    # so an opaque dict is a hole, not a caller's business.
+                    # The caller never names a query param, so here a name of ours is hidden.
                     self._block(f"{verb}() is handed an opaque param dict")
                 else:
                     query |= names
@@ -399,9 +357,6 @@ def extract_ops() -> _Ops:
     return _Ops(analyzed, unanalyzable, no_wire_call)
 
 
-# -- Spec index -------------------------------------------------------------
-
-
 _PLACEHOLDER_SEGMENT = re.compile(r"^\{\w+\}$")
 _MAX_SCHEMA_DEPTH = 8
 
@@ -430,12 +385,8 @@ class _Spec:
     def __init__(self, docs: list[dict[str, Any]]) -> None:
         self.endpoints: dict[tuple[str, str], frozenset[str]] = {}
         self.query_enums: dict[tuple[str, str], dict[str, frozenset[str]]] = {}
-        # Writable body names per media kind; a None entry is a body the spec
-        # declares unnamed (a binary upload or a bare JSON scalar), a missing
-        # entry is a media kind the endpoint does not accept at all.
+        # Per media kind, without an entry for one that is not taken; None is a body without names.
         self.bodies: dict[tuple[str, str], dict[str, frozenset[str] | None]] = {}
-        # Properties the matching media schema requires. Keeping this separate
-        # from `bodies` matters: a name may be accepted but optional.
         self.required_bodies: dict[
             tuple[str, str], dict[str, frozenset[str] | None]
         ] = {}
@@ -462,8 +413,7 @@ class _Spec:
             if param.get("in") != "query":
                 continue
             query.add(param["name"])
-            # Formal enums only; prose-documented value sets are not
-            # machine-checkable and are skipped.
+            # Values that only the description names cannot be compared.
             schema = param.get("schema") or {}
             values = schema.get("enum") or (schema.get("items") or {}).get("enum")
             if values:
@@ -471,8 +421,7 @@ class _Spec:
         key = (path, method.upper())
         self.endpoints[key] = frozenset(query)
         self.query_enums[key] = enums
-        # A name is writable if any media type of its kind takes it, and
-        # required only if all of them require it.
+        # A name may be sent if one media type of the kind takes it, but is needed only if all do.
         body = operation.get("requestBody")
         self.bodies[key] = self._by_kind(body, schemas, self._properties, set.union)
         self.required_bodies[key] = self._by_kind(
@@ -533,8 +482,7 @@ class _Spec:
     def _properties(
         self, schema: Any, schemas: dict[str, Any], depth: int = 0
     ) -> set[str] | None:
-        """Writable field names a body schema declares, or None when it names
-        none - a scalar, a binary, or a free-form object."""
+        """The writable names of a body; None for a scalar, a binary or a free-form object."""
         if depth > _MAX_SCHEMA_DEPTH:
             raise ValueError(f"schema nesting deeper than {_MAX_SCHEMA_DEPTH} refs")
         if not isinstance(schema, dict):
@@ -574,16 +522,14 @@ class _Spec:
         return isinstance(target, dict) and bool(target.get("readOnly"))
 
     def _resolve(self, ref: str, schemas: dict[str, Any]) -> Any:
-        """A dangling ref is a broken index, never a silent pass: it fails the
-        build instead of quietly disabling the body check for that endpoint."""
+        """Fails if there is no such schema: else the body would go unchecked without a word."""
         name = ref.rsplit("/", 1)[-1]
         if name not in schemas:
             raise ValueError(f"spec reference {ref!r} does not resolve to a schema")
         return schemas[name]
 
     def _pool(self, path: str) -> list[str]:
-        # An exact template match is unambiguous by construction; structural
-        # matching is the fallback for paths whose placeholders differ.
+        # Some templates differ only in the names of their placeholders.
         if path in self._templates:
             return [path]
         ours = _segments(path)
@@ -616,9 +562,6 @@ def test_a_misspelled_part_of_a_path_does_not_pass_for_an_id(spec: _Spec) -> Non
 def _is_spec_gap(op: str, call: _WireCall) -> bool:
     gap = SPEC_GAPS.get(op)
     return gap is not None and (call.method, call.path) == (gap[0], gap[1])
-
-
-# -- Tests ------------------------------------------------------------------
 
 
 def test_every_unanalyzable_op_is_allowlisted() -> None:
@@ -665,12 +608,9 @@ def test_no_wire_call_ops_are_expected() -> None:
 
 
 def _arg_wire_names(fn: Callable[..., Any]) -> dict[str, str]:
-    """Best-effort map from a signature arg to the wire name it is sent under.
+    """The names that params are sent under, from `{"key": param}` and `params["key"] = param`.
 
-    Sources: dict literals `{"key": arg}` and subscript assigns
-    `params["key"] = arg`. Args sent under their own name need no entry; args
-    whose value is transformed before sending stay unmapped and are simply not
-    enum-checked.
+    A param whose value is changed before is left out, so its values are not compared.
     """
     mapping: dict[str, str] = {}
     for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(fn)))):
@@ -687,6 +627,7 @@ def _arg_wire_names(fn: Callable[..., Any]) -> dict[str, str]:
                 if isinstance(key, ast.Constant) and isinstance(value, ast.Name):
                     mapping[value.id] = key.value
     return mapping
+
 
 _CONCRETE = object()
 _NULL = object()
@@ -803,9 +744,7 @@ def _literal_values(annotation: Any) -> frozenset[str]:
 
 
 def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
-    """A Literal value the spec's enum lacks is the silent-lie class again:
-    Jira quietly falls back to its default instead of erroring. Query params
-    only - body enums are rare and not modeled here."""
+    """For a value that it does not know, Jira quietly takes the default."""
     findings: list[str] = []
     for op, calls in sorted(extract_ops().analyzed.items()):
         fn = OPERATIONS[op]
@@ -835,12 +774,7 @@ def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
 
 
 def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
-    """A spec-required property must be supplied by a required MCP argument.
-
-    Checking only that the source mentions a field is insufficient: a body
-    builder can omit it when its argument defaults to None or UNSET. A
-    concrete default is safe because the extracted field is unconditional.
-    """
+    """That the source names a required field is not enough: with an omitted param it is not sent."""
     findings: list[str] = []
     for op, calls in sorted(extract_ops().analyzed.items()):
         signature = inspect.signature(OPERATIONS[op])
@@ -897,8 +831,7 @@ def _body_findings(
 ) -> list[str]:
     findings: list[str] = []
     for kind, sent in (("json", call.json_body), ("form", call.form_body)):
-        # A None on either side is a payload with no names to compare: ours
-        # caller-supplied, the spec's an unnamed binary or scalar body.
+        # None is a body without names to compare: that of the caller, or a binary in the documents.
         accepted = allowed.get(kind, frozenset())
         if sent is None or accepted is None:
             continue
