@@ -1,9 +1,17 @@
 """Types of params that have rules of their own; what breaks one is refused before any request."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
-from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, with_config
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    with_config,
+)
 
 # For what goes into a path, where ".." or a slash would lead to another endpoint: with ".." for the
 # id, the deletion of a comment would delete the issue.
@@ -77,11 +85,14 @@ def _clear_actions(actions: list[FieldAction]) -> list[FieldAction]:
 FieldActions = Annotated[list[FieldAction], AfterValidator(_clear_actions)]
 
 
-def _of_this_century(moment: datetime) -> datetime:
-    # Pydantic counts a text of digits from 1970, so that 20260608 would be a day of that year.
-    if not 2000 <= moment.year < 2100:
-        raise ValueError(f"this is the year {moment.year}; write it as 2026-06-08T10:00:00+02:00")
-    return moment
+_MOMENT = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)", re.ASCII)
 
 
-Moment = Annotated[AwareDatetime, AfterValidator(_of_this_century)]
+def _moment(text: object) -> datetime:
+    # Pydantic takes digits for the seconds since 1970, and fromisoformat any character for the T.
+    if not isinstance(text, str) or not _MOMENT.fullmatch(text):
+        raise ValueError("pass a date, a time and Z or an offset, such as 2026-06-08T10:00:00+02:00")
+    return datetime.fromisoformat(text)
+
+
+Moment = Annotated[AwareDatetime, BeforeValidator(_moment)]
