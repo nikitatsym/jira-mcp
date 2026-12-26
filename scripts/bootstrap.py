@@ -4,7 +4,8 @@
 Confirms auth, checks that the configured test project exists, has the issue
 type Task and allows create+delete of a draft issue. Does NOT create the
 project - Jira Cloud project creation needs admin rights and a tenant-specific
-templateKey. What else the tests need from it: README, Development.
+templateKey. What else the tests need from it, such as a Scrum board with a sprint
+and the field for the estimate, is in the README, Development.
 """
 
 import os
@@ -77,7 +78,10 @@ def main() -> None:
         client.check()
     print(f"auth ok: {env['JIRA_URL']}")
 
-    if_missing = "if there is none, create it in the Jira UI from any Kanban template"
+    if_missing = (
+        "if there is none, create it in the Jira UI from the Scrum template, with an active or future "
+        "sprint, the field Time tracking for the estimate and what else the README, Development, lists"
+    )
     with _step(3, f"project '{project_key}' not accessible; {if_missing}"):
         project = client.get(f"/rest/api/3/project/{project_key}")
     issue_types = [t["name"] for t in project.get("issueTypes", [])]

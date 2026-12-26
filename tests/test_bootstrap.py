@@ -112,6 +112,14 @@ def test_project_without_tasks_is_refused_before_the_probe(
     assert {method for method, _ in sandbox.calls} == {"GET"}
 
 
+def test_without_the_project_the_kind_that_the_tests_need_is_named(
+    sandbox: Jira, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sandbox.on(*PROJECT, httpx2.Response(404, text="No project could be found"))
+    _, err = _exit(capsys)
+    assert "from the Scrum template, with an active or future sprint, the field Time tracking" in err
+
+
 def test_probe_is_created_and_deleted(sandbox: Jira, capsys: pytest.CaptureFixture[str]) -> None:
     bootstrap.main()
     bootstrap.main()
