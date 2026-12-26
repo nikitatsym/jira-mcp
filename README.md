@@ -1,89 +1,153 @@
 # jira-mcp
 
-MCP server for Jira Cloud — issue tracking, comments, transitions, attachments.
+An MCP server for Jira Cloud: issues, comments, worklogs, links, attachments, workflow transitions,
+projects, boards and sprints. It works with the API token of an Atlassian account and has the
+permissions of that account. It is not for Jira Data Center.
 
 ## Install
+
+1. On [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens) choose
+   **Create API token**, not the one with scopes: Jira takes that one only at another address.
+   Atlassian shows the token once, and it expires after a year at the latest.
+2. Install [uv](https://docs.astral.sh/uv/).
+3. Add the server to the configuration of your MCP client. The
+   [setup page](https://nikitatsym.github.io/jira-mcp/) makes this entry and says where the clients
+   keep it:
 
 ```json
 {
   "mcpServers": {
     "jira": {
       "command": "uvx",
-      "args": ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/jira-mcp/simple", "jira-mcp"],
+      "args": ["--python", "3.14", "--refresh", "--extra-index-url", "https://nikitatsym.github.io/jira-mcp/simple", "jira-mcp"],
       "env": {
         "JIRA_URL": "https://myteam.atlassian.net",
         "JIRA_EMAIL": "you@example.com",
-        "JIRA_TOKEN": "your-api-token",
-        "MCP_JIRA_BRIEF_MAX": "100"
+        "JIRA_TOKEN": "YOUR_API_TOKEN"
       }
     }
   }
 }
 ```
 
-Get an API token at https://id.atlassian.com/manage-profile/security/api-tokens
+With `--refresh` every start takes the latest release. Keep `--python 3.14`: with an older Python uv
+installs an old release and does not say so.
 
-### HTTP
+## Configure
 
-`jira-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. No authentication: put a gateway in front.
+| Variable | |
+|---|---|
+| `JIRA_URL` | Needed. The address of the Jira site |
+| `JIRA_EMAIL` | Needed. The email address of the account |
+| `JIRA_TOKEN` | Needed. Its API token |
+| `MCP_JIRA_BRIEF_MAX` | The description of an issue needs a `<brief>one-line summary</brief>`. This is its limit in characters, 100 by default; with 0 no description needs one |
+| `SENTRY_DSN` or `GLITCHTIP_DSN` | Where [crashes](#errors) are reported. Without it they are only logged |
 
-The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances.
+`jira-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of
+stdio. Only programs on this machine can use it, unless `MCP_BEARER_TOKEN` is set: then every request
+needs `Authorization: Bearer <token>`, and `--host` may be any address. For access from another machine
+use HTTPS, for example from a reverse proxy. In this mode the server lists attachments, but takes and
+returns no [files](#files).
 
-## Groups
+The package has what a [host](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/hosting.md) needs
+to serve several instances from one process: `mcp`, `Settings`, `JiraClient` and `client_var`.
 
-| Tool | Description |
-|------|-------------|
-| `jira_read` | Search, list projects/boards/sprints, fetch issues/comments/transitions (read-only) |
-| `jira_write` | Create/update issues, comments, links, worklogs, attachments (non-destructive) |
-| `jira_execute` | Trigger state changes: transition, assign, unassign |
-| `jira_delete` | Delete issues, comments, links, attachments (destructive) |
+## Use
 
-Call any group with `operation="help"` to list operations and their typed signatures; `operation="schema"` returns JSON Schema for one op (`params={"op": "OpName"}`).
+The operations are in four tools, by the kind of action:
 
-A call that fails (wrong parameters, an unreadable file, an error from Jira, no connection) returns a failed tool result (`isError`) with the reason in its text. Credentials and URL queries are cut out of that text.
+| Tool | What its operations do | Examples |
+|---|---|---|
+| `jira_read` | Read whatever the account can see; change nothing | `SearchIssues`, `GetIssue`, `ListSprints` |
+| `jira_write` | Create and update issues, comments, links, worklogs, attachments; add watchers | `CreateIssue`, `UpdateIssue`, `AddComment` |
+| `jira_execute` | Move an issue through its workflow, assign and unassign it | `TransitionIssue`, `AssignIssue` |
+| `jira_delete` | Delete issues, comments, links, worklogs, attachments for good; remove watchers | `DeleteIssue`, `DeleteComment` |
 
-## Environment
+The groups sort operations; they do not confine an agent. What a call may see and change, Jira decides
+by the account, and with `jira_write` alone an agent can overwrite or empty the fields of an issue. An
+agent that has to be limited needs an Atlassian account of its own.
 
-| Var | Required | Default | Purpose |
-|---|---|---|---|
-| `JIRA_URL` | yes | — | Atlassian site URL, e.g. `https://myteam.atlassian.net` |
-| `JIRA_EMAIL` | yes | — | Atlassian account email (basic-auth pair with token) |
-| `JIRA_TOKEN` | yes | — | API token from id.atlassian.com |
-| `MCP_JIRA_BRIEF_MAX` | no | `100` | Max length of `<brief>` summary on issue descriptions. `0` disables enforcement |
+A fifth tool, `jira_version`, tells the version of the server and whose account it uses.
 
-## Gotchas
+### Calls
 
-**`parent_key` vs Epic Link customfield.** Team-managed (next-gen) projects accept `parent_key="STS-1"` and turn it into `fields.parent={"key": "STS-1"}`. Company-managed (classic) projects with Epic Link enabled require `custom_fields={"customfield_NNNNN": "STS-1"}` where `NNNNN` is the Epic Link field id (varies per site — see `jira_read.ListFields`). `parent_key` will not error in this case but the link won't be drawn either; the brief idea is to use `custom_fields` when working with classic projects.
+```
+jira_read(operation="help")                                        # the operations, a line each
+jira_read(operation="help", params={"search": "attachment"})       # those that match, with their params
+jira_read(operation="schema", params={"op": "SearchIssues"})       # one operation in full
+jira_read(operation="SearchIssues", params={"jql": "project = PROJ AND status = Open"})
+jira_write(operation="CreateIssue", params={"project_key": "PROJ", "issue_type": "Task", "summary": "Fix login bug", "description": "<brief>Login fails after a password reset</brief>"})
+```
 
-**ADF.** `description`, `environment`, and comment bodies are converted from plain text to Atlassian Document Format. **No markdown is rendered** — `*bold*` stays literal. Roundtrip is lossy (the `body` returned by Jira is normalized ADF, not your input text), so the verify pass does not compare a comment's `body`.
+An unknown param or a value of a wrong type is an error. Texts are plain: Jira shows markdown as it is
+written.
 
-**accountId vs username/email.** Jira Cloud accepts only `accountId` (e.g. `5e9c3a99...`) for `assignee`/`reporter`/etc. Email or username will be silently rewritten or rejected. Look up accountIds with `jira_read.SearchUsers`.
+`SearchIssues` goes on page by page. Other lists, such as those of comments and boards, have only the
+first rows, as many as `limit` asks for and Jira allows.
 
-**`<brief>` requirement on `create_issue.description`.** When `MCP_JIRA_BRIEF_MAX > 0` (default 100), the description must contain `<brief>one-line summary</brief>`. Set `MCP_JIRA_BRIEF_MAX=0` in env to disable. Brief is enforced on `description` only (not on comment bodies).
+### Changes
 
-**Verify-writes.** After every write that returns a resource, jira-mcp does either zero extra RTT (`update_issue` uses `?returnIssue=true`, comment ops use the POST response) or one slim follow-up GET (`create_issue`/`transition_issue`/`assign_issue`/`unassign_issue`, with `?fields=<sent keys>`). The verify pass catches *dropped* fields — Jira silently ignored what we sent. It does NOT catch *substituted* values — if Jira swaps an invalid `priority="Highest"` for the project default, the key is present but the value differs. What is compared by value: the due date, the assignee of `assign_issue`/`unassign_issue`, and the `visibility` of a comment or worklog.
+Jira may answer with success and still ignore or change what was sent. So after `CreateIssue`,
+`UpdateIssue`, `AssignIssue`, `UnassignIssue` and a transition that sets fields, the server compares the
+fields with what Jira shows. A difference is an error, although the change was made. It cannot compare
+texts such as a description, nor custom fields: read these back if they matter.
 
-**Resolution on update.** `update_issue` rejects `resolution` in `custom_fields` because most workflow screens drop it silently. Use `jira_execute.TransitionIssue(..., resolution=...)`. If the workflow screen still rejects the `fields.resolution` shape with a 400, retry passing the value via the `update=` parameter: `update={"resolution": [{"set": {"name": "Done"}}]}`.
+The server never repeats a change. If Jira may have made one before a call failed, the error says so and
+names the call that shows it. If the MCP client stops waiting, there is no such error: look before you
+repeat the call.
 
-**`upload_attachment` reads any local file.** The op passes `file_path` straight to `open(...)`. An agent with this tool can read and POST any file the MCP process can read. Treat reach as equivalent to the process's filesystem scope; do not run jira-mcp with elevated privileges or wider filesystem access than you'd grant the model.
+### Files
 
-**`download_attachment` path-traversal hardening.** The `path is None` branch sanitizes the server-supplied `filename` via `os.path.basename(...) or f"attachment_<id>"`, caps it at 255 chars, and saves into a fresh per-call `mkdtemp("jira_mcp_")` directory. Explicit `path=...` is the caller's responsibility.
+Attachments do not pass through the context of the agent. Over stdio a file is a `file://` URI on the
+machine of the server:
+
+```
+jira_write(operation="UploadAttachment", params={"issue_key": "PROJ-1", "attachment": {"file": "file:///home/alice/report.pdf"}})
+jira_read(operation="ListAttachments", params={"issue_key": "PROJ-1"})
+jira_read(operation="DownloadAttachment", params={"attachment_id": "10001"})
+# {"file": "file:///var/tmp/mcp-k3v9/report.pdf", "name": "report.pdf", "bytes": 5120, "sha256": "..."}
+```
+
+So an agent can attach any file that the server can read, keys and passwords included. If it must not,
+run the server as a user who cannot read them.
+
+A host can pass files [by links](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/files.md)
+instead, and then it takes no `file://`.
+
+### Errors
+
+The server starts only if Jira accepts the token, and otherwise ends with the reason.
+
+A refusal says what is wrong: with the params, or an HTTP error of Jira with its text, or that Jira does
+not answer. A crash is a bug or an answer that the server cannot read. The agent gets the traceback, with
+what looks like a credential masked;
+[more on reports](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/errors.md).
 
 ## Development
 
-Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (no network). Integration tests create, change and delete issues in the sandbox project, so `pytest` leaves them out unless asked, and they fail if the sandbox is not configured. CI runs them weekly and on pushes and pull requests that touch the code.
+| | |
+|---|---|
+| `./dev.py check` | ruff, mypy, tackbox and the unit tests, as in CI. It needs no Jira |
+| `./dev.py hook` | makes the check the pre-commit hook of the clone |
+| `uv run python scripts/bootstrap.py` | tries the sandbox: creates an issue there and deletes it |
+| `./dev.py e2e` | the integration tests, which create, change and delete issues in the sandbox |
 
-`tests/test_swagger_conformance.py` reads every registered op off its own AST and asserts method, path, query-param names and top-level body-field names against Atlassian's published OpenAPI documents, vendored gzipped under `tests/specs/`. It needs neither network nor credentials; its module docstring carries the refresh commands for the vendored copies.
+The sandbox is `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN` and `JIRA_TEST_PROJECT`, the key of a project: all
+four from the environment if it has `JIRA_TEST_PROJECT`, otherwise all four from `tests/.env`, which git
+ignores. The project needs the issue type Task with environment, labels, due date and priority on its
+screens, at least two priorities, a transition to another status without required fields, the link type
+Blocks, and an account that may assign, be assigned, comment, attach, link and delete.
 
-```bash
-uv sync
-python3 dev.py hook        # install the pre-commit hook; it and CI run the check
-python3 dev.py check       # ruff, mypy, tackbox and the unit tests
-npm run test               # unit tests, no network
-npm run jira:bootstrap     # verify the sandbox: creates and deletes one issue
-npm run test:integration   # end-to-end against real Jira
-```
+`tests/test_swagger_conformance.py` compares the requests of all operations with Atlassian's
+specifications in `tests/specs/`, and tells how to update these.
 
-The sandbox is `JIRA_URL`/`JIRA_EMAIL`/`JIRA_TOKEN`/`JIRA_TEST_PROJECT`: all four from the environment if it has `JIRA_TEST_PROJECT`, otherwise all four from `tests/.env` (gitignored). CI takes them from the secrets of the repo.
+### Releases
 
-The sandbox project needs the issue type Task with environment, labels, due date and priority on its screens, at least two priorities, a transition to another status without required fields, the link type Relates, and an account that may assign, comment, attach, link and delete.
+A push to `main` that changes the server, its tests, `docs/` or the build files is released as soon as
+the check passes. The integration tests run beside it and hold nothing up, so run them before the push.
+
+If a release is on GitHub but not in the package index, start the workflow **Pages** with its version.
+
+CI also runs once a week, so that Atlassian does not turn the sandbox off. GitHub disables such a workflow
+after 60 days without activity in the repository, and then a push releases nothing until somebody enables
+it under **Actions**.
