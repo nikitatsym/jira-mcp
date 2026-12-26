@@ -52,13 +52,11 @@ def test_issues_that_cannot_be_deleted_are_named_and_do_not_keep_the_others(jira
     jira.on("DELETE", "/rest/api/3/issue/SBX-3", lost(httpx2.ConnectError, "refused"))
     client = _client(jira)
     for _ in keys:
-        client.post_object("/rest/api/3/issue", json={})
+        client.post_object("/rest/api/3/issue", json={}, look="")
 
     with pytest.raises(APIError, match="/rest/api/3/issue/SBX-2: not allowed") as error:
         client.delete_created()
 
-    other = error.value.__context__
-    assert isinstance(other, httpx2.ConnectError)
-    assert other.request.url.path == "/rest/api/3/issue/SBX-3"
+    assert "DELETE /rest/api/3/issue/SBX-3 failed" in str(error.value.__context__)
     deleted = {path for method, path in jira.calls if method == "DELETE"}
     assert deleted == {f"/rest/api/3/issue/{key}" for key in keys}

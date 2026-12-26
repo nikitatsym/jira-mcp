@@ -96,7 +96,7 @@ _CLIENT_VERBS = {
 _CLIENT_DATA = frozenset({"brief_max"})
 # Client kwarg carrying a named body -> the media kind it lands in.
 _BODY_KWARGS = {"json": "json", "files": "form"}
-_NO_PAYLOAD_KWARGS: frozenset[str] = frozenset()
+_NO_PAYLOAD_KWARGS = frozenset({"look"})
 
 # The client factory the extractor already models; its own source trips the
 # wire marker below. Everything else that reaches the marker inside a helper is

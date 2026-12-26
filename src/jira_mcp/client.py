@@ -1,6 +1,7 @@
+import functools
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from typing import Any
 
@@ -8,6 +9,7 @@ import httpx2
 from mcp_plinth import APIError, ToolError
 
 from .config import Settings
+from .outcome import explained
 
 _log = logging.getLogger("jira_mcp.client")
 
@@ -15,7 +17,20 @@ _log = logging.getLogger("jira_mcp.client")
 _FILE_TIMEOUT = httpx2.Timeout(30.0, read=540.0)
 
 
+_NOT_SENT = (
+    httpx2.ConnectError,
+    httpx2.ConnectTimeout,
+    httpx2.PoolTimeout,
+    httpx2.ProxyError,
+    httpx2.UnsupportedProtocol,
+)
+
+
 class JiraClient:
+    """Requests that change something need `look`: how the caller finds out whether Jira has made
+    the change if the answer does not tell. The client never repeats them.
+    """
+
     def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None) -> None:
         self.brief_max = settings.mcp_jira_brief_max
         connection = ("jira_url", "jira_email", "jira_token")
@@ -39,10 +54,10 @@ class JiraClient:
         return {"status": "ok", "user": me.get("displayName")}
 
     def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        return _parsed(dict, self._send("GET", path, params=params))
+        return _object(self._send("GET", path, params=params))
 
     def get_list(self, path: str, *, params: dict[str, Any] | None = None) -> list[Any]:
-        return _parsed(list, self._send("GET", path, params=params))
+        return _array(self._send("GET", path, params=params))
 
     @contextmanager
     def stream(self, path: str, *, params: dict[str, Any]) -> Iterator[httpx2.Response]:
@@ -51,31 +66,42 @@ class JiraClient:
         with closing(response):
             yield response
 
-    def post(self, path: str, *, json: Any) -> Any:
+    def post(self, path: str, *, json: Any, look: str) -> Any:
         """For a request that Jira answers without a body; then the result is None."""
-        return _parsed_if_any(self._send("POST", path, json=json))
+        return self._change(_parsed_if_any, "POST", path, look, json=json)
 
-    def post_object(self, path: str, *, json: Any) -> dict[str, Any]:
-        return _parsed(dict, self._send("POST", path, json=json))
+    def post_object(self, path: str, *, json: Any, look: str) -> dict[str, Any]:
+        return self._change(_object, "POST", path, look, json=json)
 
-    def upload(self, path: str, *, files: dict[str, Any]) -> list[Any]:
+    def upload(self, path: str, *, files: dict[str, Any], look: str) -> list[Any]:
         # Jira blocks an upload without this header.
         headers = {"X-Atlassian-Token": "no-check"}
-        response = self._send("POST", path, files=files, headers=headers, timeout=_FILE_TIMEOUT)
-        return _parsed(list, response)
+        request = {"files": files, "headers": headers, "timeout": _FILE_TIMEOUT}
+        return self._change(_array, "POST", path, look, **request)
 
-    def put(self, path: str, *, json: Any) -> Any:
+    def put(self, path: str, *, json: Any, look: str) -> Any:
         """As `post`."""
-        return _parsed_if_any(self._send("PUT", path, json=json))
+        return self._change(_parsed_if_any, "PUT", path, look, json=json)
 
     def put_object(
-        self, path: str, *, json: Any, params: dict[str, Any] | None = None
+        self, path: str, *, json: Any, look: str, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        return _parsed(dict, self._send("PUT", path, json=json, params=params))
+        return self._change(_object, "PUT", path, look, json=json, params=params)
 
-    def delete(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+    def delete(self, path: str, *, look: str, params: dict[str, Any] | None = None) -> Any:
         """As `post`."""
-        return _parsed_if_any(self._send("DELETE", path, params=params))
+        return self._change(_parsed_if_any, "DELETE", path, look, params=params)
+
+    def _change[T](
+        self,
+        parse: Callable[[httpx2.Response], T],
+        method: str,
+        path: str,
+        look: str,
+        **request: Any,
+    ) -> T:
+        with explained(functools.partial(_what_is_known, look)):
+            return parse(self._send(method, path, **request))
 
     def _send(
         self, method: str, path: str, *, stream: bool = False, **request: Any
@@ -105,6 +131,23 @@ class JiraClient:
 
 
 _WANTED: dict[type[Any], str] = {dict: "a JSON object", list: "a JSON array", object: "JSON"}
+
+
+def _what_is_known(look: str, exc: Exception) -> str:
+    """What to add to the error of a change; nothing if Jira has refused it."""
+    if isinstance(exc, _NOT_SENT):
+        return "Nothing was sent."
+    if isinstance(exc, ToolError) or (isinstance(exc, APIError) and 300 <= exc.status < 500):
+        return ""
+    return f"Jira may have made the change all the same. Look before you repeat it: {look}"
+
+
+def _object(response: httpx2.Response) -> dict[str, Any]:
+    return _parsed(dict, response)
+
+
+def _array(response: httpx2.Response) -> list[Any]:
+    return _parsed(list, response)
 
 
 def _parsed_if_any(response: httpx2.Response) -> Any:

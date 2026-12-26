@@ -28,6 +28,6 @@ class SandboxClient(JiraClient):
         if not self.created:
             return
         try:
-            self.delete(f"{ISSUES}/{self.created.pop()}")
+            self.delete(f"{ISSUES}/{self.created.pop()}", look="is it still in the sandbox?")
         finally:
             self.delete_created()

@@ -55,14 +55,12 @@ def _read_env_file() -> dict[str, str]:
 
 
 @contextmanager
-def _step(code: int, failure: str, advice: str = "") -> Iterator[None]:
+def _step(code: int, failure: str) -> Iterator[None]:
     """End the script with `code` if Jira refuses this step, breaks it or does not answer."""
     try:
         yield
     except (ToolError, APIError, httpx2.HTTPError, httpx2.InvalidURL, ValueError) as exc:
         print(f"ERROR: {failure}: {error_text(exc)}", file=sys.stderr)
-        if advice:
-            print(f"  {advice}", file=sys.stderr)
         raise SystemExit(code) from exc
 
 
@@ -79,8 +77,8 @@ def main() -> None:
         client.check()
     print(f"auth ok: {env['JIRA_URL']}")
 
-    by_hand = "Create it manually in the Jira UI (any Kanban template), then re-run."
-    with _step(3, f"project '{project_key}' not accessible", by_hand):
+    if_missing = "if there is none, create it in the Jira UI from any Kanban template"
+    with _step(3, f"project '{project_key}' not accessible; {if_missing}"):
         project = client.get(f"/rest/api/3/project/{project_key}")
     issue_types = [t["name"] for t in project.get("issueTypes", [])]
     if "Task" not in issue_types:
@@ -91,13 +89,13 @@ def main() -> None:
     # If the answer is lost, only this summary tells the probe from the issues of others.
     summary = f"bootstrap probe {uuid.uuid4()} (auto-deleted)"
     fields = {"project": {"key": project_key}, "issuetype": {"name": "Task"}, "summary": summary}
-    unknown = f"If the project has an issue {summary!r} now, delete it by hand."
-    with _step(4, "cannot create an issue", unknown):
-        probe = client.post_object("/rest/api/3/issue", json={"fields": fields})["key"]
+    look = f"if the project has an issue {summary!r} now, delete it by hand"
+    with _step(4, "cannot create an issue"):
+        probe = client.post_object("/rest/api/3/issue", json={"fields": fields}, look=look)["key"]
     # Before the deletion, so that the key is known however the deletion fails.
     print(f"created {probe}")
     with _step(4, f"cannot delete {probe}, delete it by hand"):
-        client.delete(f"/rest/api/3/issue/{probe}")
+        client.delete(f"/rest/api/3/issue/{probe}", look=f"is {probe} still in the project?")
     print(f"deleted {probe}")
 
     print("\nthe project takes issues; to run the integration tests:")

@@ -37,6 +37,33 @@ def test_another_user_than_the_one_asked_for_is_an_error(jira: Jira, agent: Agen
     assert "'the-default'" in text
 
 
+@pytest.mark.parametrize("account_id", ["", " ", "\t", "a b", "-1", None])
+def test_nobody_in_particular_is_refused_before_any_request(
+    jira: Jira, agent: Agent, account_id: str | None
+) -> None:
+    text = agent.refusal("jira_execute", "AssignIssue", issue_key="X-1", account_id=account_id)
+    assert "account_id" in text
+    assert jira.requests == []
+
+
+def test_the_help_tells_which_user_to_name(agent: Agent) -> None:
+    text = agent.text("jira_execute", "help", {"search": "AssignIssue"})
+    assert "account_id: accountId from jira_read.SearchUsers" in text
+    assert '"-1"' in text
+
+
+@pytest.mark.parametrize("fields", [{}, {"assignee": {}}, {"assignee": {"accountId": None}}])
+@pytest.mark.parametrize(
+    ("operation", "params"), [("AssignIssue", {"account_id": "a-1"}), ("UnassignIssue", {})]
+)
+def test_an_assignee_that_is_not_shown_proves_nothing(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, str], fields: dict[str, Any]
+) -> None:
+    _shows(jira, **fields)
+    text = agent.crash("jira_execute", operation, issue_key="X-1", **params)
+    assert "Jira has accepted the change, only the check after it failed" in text
+
+
 def test_unassigning_sends_null(jira: Jira, agent: Agent) -> None:
     _shows(jira, assignee=None)
     assert agent.call("jira_execute", "UnassignIssue", issue_key="X-1") == {"status": "ok"}

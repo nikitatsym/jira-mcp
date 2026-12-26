@@ -1,5 +1,6 @@
 """The operations of the server; each one makes its requests itself, so that the tests can read them."""
 
+import json
 from collections.abc import Iterator
 from importlib.metadata import version
 from typing import Annotated, Any
@@ -38,6 +39,36 @@ AccountId = Annotated[
         "named, also the one of this server: that is jira_read.GetMyself.",
     ),
 ]
+
+
+# ── What to do after a write whose outcome is not known ───────────────
+
+
+def _read(operation: str, **params: str) -> str:
+    """The call that shows it."""
+    return f'jira_read(operation="{operation}", params={json.dumps(params)})'
+
+
+def _read_page(issue_key: str, field: str) -> str:
+    """The same for what Jira shows only a page of."""
+    call = _read("GetIssue", issue_key=issue_key, fields=field)
+    return f"{call}. If its total is more than what it shows, look in Jira itself"
+
+
+_ACCEPTED = "Jira has accepted the change, only the check after it failed. Look at the issue: "
+
+
+def _assignee(issue: dict[str, Any]) -> str | None:
+    """The accountId of the assignee. Only an explicit null says that there is none."""
+    fields = issue.get("fields")
+    if not isinstance(fields, dict) or "assignee" not in fields:
+        raise ValueError("the answer has no field assignee")
+    if (assignee := fields["assignee"]) is None:
+        return None
+    account_id = assignee.get("accountId") if isinstance(assignee, dict) else None
+    if not isinstance(account_id, str) or not account_id:
+        raise ValueError("the assignee has no accountId")
+    return account_id
 
 
 # ── Slim helpers ──────────────────────────────────────────────────────
@@ -563,7 +594,14 @@ def create_issue(
     fields["project"] = {"key": project_key}
     fields["issuetype"] = {"name": issue_type}
 
-    created = get_client().post_object("/rest/api/3/issue", json={"fields": fields})
+    newest = f"project = {json.dumps(project_key)} AND creator = currentUser() ORDER BY created DESC"
+    created = get_client().post_object(
+        "/rest/api/3/issue",
+        json={"fields": fields},
+        look=f"{_read('SearchIssues', jql=newest)} shows the newest issues of this account, compare "
+        "the summary. The search lags behind: that it finds nothing does not prove that there is "
+        "nothing",
+    )
     key = created.get("key")
     if not isinstance(key, str) or not key:
         raise ValueError("Jira has created the issue, but its answer has no key")
@@ -664,6 +702,7 @@ def update_issue(
         f"/rest/api/3/issue/{issue_key}",
         params={"returnIssue": "true", "expand": "names"},
         json={"fields": fields},
+        look=_read("GetIssue", issue_key=issue_key, fields=_fields_csv(fields)),
     )
     verify_response(fields, received)
     return received
@@ -686,6 +725,7 @@ def add_comment(
     received = get_client().post_object(
         f"/rest/api/3/issue/{issue_key}/comment",
         json=payload,
+        look=_read_page(issue_key, "comment"),
     )
     verify_restricted("comment", issue_key, received, visibility)
     return received
@@ -709,6 +749,7 @@ def update_comment(
     received = get_client().put_object(
         f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
         json=payload,
+        look=_read_page(issue_key, "comment"),
     )
     verify_restricted("comment", issue_key, received, visibility)
     return received
@@ -717,7 +758,11 @@ def update_comment(
 @server.op(jira_write)
 def add_watcher(issue_key: PathId, account_id: AccountId):
     """Add a watcher to an issue."""
-    return get_client().post(f"/rest/api/3/issue/{issue_key}/watchers", json=account_id)
+    return get_client().post(
+        f"/rest/api/3/issue/{issue_key}/watchers",
+        json=account_id,
+        look=_read("GetIssueWatchers", issue_key=issue_key),
+    )
 
 
 @server.op(jira_write)
@@ -730,6 +775,7 @@ def create_issue_link(type: str, inward_issue: str, outward_issue: str):
             "inwardIssue": {"key": inward_issue},
             "outwardIssue": {"key": outward_issue},
         },
+        look=_read("ListIssueLinks", issue_key=outward_issue),
     )
 
 
@@ -780,7 +826,11 @@ def add_worklog(
         body["started"] = started
     if visibility is not UNSET:
         body["visibility"] = visibility
-    received = get_client().post_object(f"/rest/api/3/issue/{issue_key}/worklog", json=body)
+    received = get_client().post_object(
+        f"/rest/api/3/issue/{issue_key}/worklog",
+        json=body,
+        look=_read_page(issue_key, "worklog"),
+    )
     verify_restricted("worklog", issue_key, received, visibility)
     return received
 
@@ -791,6 +841,7 @@ def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
     return get_client().upload(
         f"/rest/api/3/issue/{issue_key}/attachments",
         files={"file": (attachment.name, attachment.file)},
+        look=_read("ListAttachments", issue_key=issue_key),
     )
 
 
@@ -840,67 +891,59 @@ def transition_issue(
     if body_update:
         body["update"] = body_update
 
-    get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body)
+    look = _read("GetIssue", issue_key=issue_key, fields="status,resolution")
+    get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
     if body_fields:
-        verify_keys = sorted(body_fields.keys())
-        received = get_client().get(
-            f"/rest/api/3/issue/{issue_key}",
-            params={"fields": ",".join(verify_keys)},
-        )
-        verify_response(body_fields, received)
-    return {"status": "ok"}
+        with explained(
+            lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
+        ):
+            received = get_client().get(
+                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(body_fields)}
+            )
+            verify_response(body_fields, received)
 
 
 @server.op(jira_execute)
 def assign_issue(
     issue_key: PathId,
     account_id: Annotated[
-        str,
-        Field(description="accountId of the user to assign. To unassign, call UnassignIssue instead. Email/username are NOT accepted — only accountId."),
+        AccountId,
+        Field(
+            description="accountId from jira_read.SearchUsers, not an email or a name. "
+            '"-1", for which Jira picks the default assignee of the project, is refused.'
+        ),
     ],
-):
-    """Assign an issue to a user. account_id is required (use UnassignIssue to clear)."""
-    get_client().put(
-        f"/rest/api/3/issue/{issue_key}/assignee",
-        json={"accountId": account_id},
-    )
-    received = get_client().get(
-        f"/rest/api/3/issue/{issue_key}",
-        params={"fields": "assignee"},
-    )
-    fields_ = received.get("fields", {}) if isinstance(received, dict) else {}
-    assignee = fields_.get("assignee") if isinstance(fields_, dict) else None
-    got = assignee.get("accountId") if isinstance(assignee, dict) else None
-    if got != account_id:
+) -> dict[str, str]:
+    """Assign an issue to a user. To unassign it, call UnassignIssue."""
+    if account_id == "-1":
         raise ToolError(
-            f"Assign-issue verification: requested accountId={account_id!r} "
-            f"but issue {issue_key} now shows {got!r}. Jira may have "
-            "substituted (unknown accountId → project default) or the "
-            "PUT silently no-op'd. Check the user exists and is assignable."
+            'Nothing was sent: for account_id "-1" Jira picks the default assignee of the project. '
+            "Pass the accountId of the user."
         )
+    look = _read("GetIssue", issue_key=issue_key, fields="assignee")
+    get_client().put(
+        f"/rest/api/3/issue/{issue_key}/assignee", json={"accountId": account_id}, look=look
+    )
+    with explained(lambda _: _ACCEPTED + look):
+        received = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "assignee"})
+        if (got := _assignee(received)) != account_id:
+            raise ToolError(
+                f"The assignee of {issue_key} is {got!r} and not {account_id!r}. "
+                "Can this user be assigned in the project?"
+            )
     return {"status": "ok", "assignee": account_id}
 
 
 @server.op(jira_execute)
-def unassign_issue(issue_key: PathId):
-    """Unassign an issue. Dedicated op so omission of account_id can't unassign by accident."""
-    get_client().put(
-        f"/rest/api/3/issue/{issue_key}/assignee",
-        json={"accountId": None},
-    )
-    received = get_client().get(
-        f"/rest/api/3/issue/{issue_key}",
-        params={"fields": "assignee"},
-    )
-    fields_ = received.get("fields", {}) if isinstance(received, dict) else {}
-    if fields_.get("assignee") is not None:
-        raise ToolError(
-            f"Unassign-issue verification: assignee on {issue_key} is "
-            f"{fields_.get('assignee')!r}, expected null. The PUT silently "
-            "did not clear it."
-        )
-    return {"status": "ok"}
+def unassign_issue(issue_key: PathId) -> None:
+    """Leave an issue without an assignee."""
+    look = _read("GetIssue", issue_key=issue_key, fields="assignee")
+    get_client().put(f"/rest/api/3/issue/{issue_key}/assignee", json={"accountId": None}, look=look)
+    with explained(lambda _: _ACCEPTED + look):
+        received = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "assignee"})
+        if (got := _assignee(received)) is not None:
+            raise ToolError(f"{issue_key} is still assigned to {got!r}.")
 
 
 # ── Delete operations ────────────────────────────────────────────────
@@ -912,19 +955,30 @@ def delete_issue(issue_key: PathId, delete_subtasks: bool = False):
     params = {}
     if delete_subtasks:
         params["deleteSubtasks"] = "true"
-    return get_client().delete(f"/rest/api/3/issue/{issue_key}", params=params)
+    look = _read("GetIssue", issue_key=issue_key, fields="summary")
+    return get_client().delete(
+        f"/rest/api/3/issue/{issue_key}",
+        params=params,
+        look=f"{look}. 404 means that it is gone or that this account may not see it",
+    )
 
 
 @server.op(jira_delete)
 def delete_comment(issue_key: PathId, comment_id: PathId):
     """Delete a comment. Irreversible."""
-    return get_client().delete(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}")
+    return get_client().delete(
+        f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
+        look=_read_page(issue_key, "comment"),
+    )
 
 
 @server.op(jira_delete)
 def delete_issue_link(link_id: PathId):
     """Delete an issue link."""
-    return get_client().delete(f"/rest/api/3/issueLink/{link_id}")
+    return get_client().delete(
+        f"/rest/api/3/issueLink/{link_id}",
+        look="jira_read.ListIssueLinks of one of the two issues",
+    )
 
 
 @server.op(jira_delete)
@@ -933,16 +987,24 @@ def remove_watcher(issue_key: PathId, account_id: AccountId):
     return get_client().delete(
         f"/rest/api/3/issue/{issue_key}/watchers",
         params={"accountId": account_id},
+        look=_read("GetIssueWatchers", issue_key=issue_key),
     )
 
 
 @server.op(jira_delete)
 def delete_worklog(issue_key: PathId, worklog_id: PathId):
     """Delete a worklog entry."""
-    return get_client().delete(f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}")
+    return get_client().delete(
+        f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}",
+        look=_read_page(issue_key, "worklog"),
+    )
 
 
 @server.op(jira_delete)
 def delete_attachment(attachment_id: PathId):
     """Delete an attachment. Irreversible."""
-    return get_client().delete(f"/rest/api/3/attachment/{attachment_id}")
+    look = _read("GetAttachment", attachment_id=attachment_id)
+    return get_client().delete(
+        f"/rest/api/3/attachment/{attachment_id}",
+        look=f"{look}. 404 means that it is gone or that this account may not see it",
+    )
