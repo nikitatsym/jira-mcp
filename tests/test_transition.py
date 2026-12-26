@@ -15,42 +15,58 @@ COMMENT = [{"add": {"body": adf("done")}}]
 
 @pytest.fixture(autouse=True)
 def moves(jira: Jira) -> None:
+    """Jira makes the transition and sets the fields."""
+
+    def saved(_: httpx2.Request) -> httpx2.Response:
+        body = jira.sent("POST")[-1]
+        update = body.get("update", {}).items()
+        fields = {name: action["set"] for name, [action, *_] in update if "set" in action}
+        return httpx2.Response(200, json={"fields": body.get("fields", {}) | fields})
+
     jira.on(*MOVE, httpx2.Response(204))
-    jira.on(*READ, lambda _: httpx2.Response(200, json={"fields": jira.sent("POST")[-1]["fields"]}))
+    jira.on(*READ, saved)
 
 
 @pytest.mark.parametrize(
-    ("params", "sent"),
+    ("params", "sent", "read"),
     [
-        ({}, {}),
-        ({"resolution": "Done"}, {"fields": {"resolution": {"name": "Done"}}}),
-        ({"resolution": None}, {"fields": {"resolution": None}}),
-        ({"comment": "done"}, {"update": {"comment": COMMENT}}),
-        ({"fields": {"customfield_1": None, "labels": []}}, {"fields": {"customfield_1": None, "labels": []}}),
-        ({"fields": {}, "update": {}}, {}),
-        ({"update": {"resolution": [{"set": None}]}}, {"update": {"resolution": [{"set": None}]}}),
+        ({}, {}, None),
+        ({"resolution": "Done"}, {"fields": {"resolution": {"name": "Done"}}}, "resolution"),
+        ({"resolution": None}, {"fields": {"resolution": None}}, "resolution"),
+        ({"comment": "done"}, {"update": {"comment": COMMENT}}, None),
+        ({"fields": {"b": None, "a": []}}, {"fields": {"b": None, "a": []}}, "a,b"),
+        ({"fields": {}, "update": {}}, {}, None),
+        ({"update": {"resolution": [{"set": None}]}}, {"update": {"resolution": [{"set": None}]}}, "resolution"),
         (
             {"update": {"labels": [{"set": []}, {"add": "a"}, {"remove": "b"}], "x": [{"copy": {}}, {"edit": 0}]}},
             {"update": {"labels": [{"set": []}, {"add": "a"}, {"remove": "b"}], "x": [{"copy": {}}, {"edit": 0}]}},
+            None,
         ),
         (
-            {"resolution": "Done", "comment": "done", "fields": {"a": 1}, "update": {"b": [{"add": 1}]}},
+            {
+                "resolution": "Done", "comment": "done", "fields": {"a": 1},
+                "update": {"b": [{"add": 1}], "c": [{"set": 2}]},
+            },
             {
                 "fields": {"resolution": {"name": "Done"}, "a": 1},
-                "update": {"comment": COMMENT, "b": [{"add": 1}]},
+                "update": {"comment": COMMENT, "b": [{"add": 1}], "c": [{"set": 2}]},
             },
+            "a,c,resolution",
         ),
     ],
 )
-def test_the_changes_go_along_and_the_fields_are_read_back(
-    jira: Jira, agent: Agent, params: dict[str, Any], sent: dict[str, Any]
+def test_the_changes_go_along_and_the_values_that_are_set_are_read_back(
+    jira: Jira, agent: Agent, params: dict[str, Any], sent: dict[str, Any], read: str | None
 ) -> None:
     assert agent.call("jira_execute", "TransitionIssue", **PARAMS, **params) == {"status": "ok"}
 
     assert jira.sent("POST") == [{"transition": {"id": "31"}} | sent]
-    assert jira.calls == ([MOVE, READ] if "fields" in sent else [MOVE])
-    if "fields" in sent:
-        assert jira.requests[1].url.params["fields"] == ",".join(sorted(sent["fields"]))
+    assert jira.calls == ([MOVE] if read is None else [MOVE, READ])
+    if read is not None:
+        assert jira.requests[1].url.params["fields"] == read
+
+
+MISSPELLED = {"body": adf("done"), "visibility": {"type": "role", "identifer": "Administrators"}}
 
 
 @pytest.mark.parametrize(
@@ -58,14 +74,16 @@ def test_the_changes_go_along_and_the_fields_are_read_back(
     [
         ({"update": {"labels": {"add": "a"}}}, "  - update.labels - Input should be a valid array"),
         ({"update": {"labels": [{"put": "a"}]}}, "  - update.labels.0.put - Extra inputs are not permitted"),
+        ({"update": {"labels": []}}, "  - update.labels - List should have at least 1 item"),
         ({"update": {"labels": [{}]}}, "  - update.labels - Value error, each object has exactly one action"),
         ({"update": {"labels": [{"add": "a", "remove": "b"}]}}, "each object has exactly one action"),
         ({"update": {"a": [{"set": 1}, {"add": 2}, {"set": 3}]}}, "  - update.a - Value error, set replaces"),
         ({"resolution": "Done", "fields": {"resolution": None}}, "resolution is passed more than once"),
         ({"resolution": None, "update": {"resolution": [{"set": None}]}}, "resolution is passed more than once"),
-        ({"comment": "done", "update": {"comment": COMMENT}}, "comment is passed more than once"),
-        ({"comment": "done", "fields": {"comment": {}}}, "comment is passed more than once"),
-        ({"fields": {"a": 1, "b": 1}, "update": {"b": [{"set": 2}], "a": []}}, "a, b is passed more than once"),
+        ({"update": {"comment": COMMENT}}, "pass a comment as the param comment"),
+        ({"update": {"comment": [{"add": MISSPELLED}]}}, "a restricted one with jira_write.AddComment"),
+        ({"comment": "done", "fields": {"comment": MISSPELLED}}, "a restricted one with jira_write.AddComment"),
+        ({"fields": {"a": 1, "b": 1}, "update": {"b": [{"set": 2}], "a": [{"add": 3}]}}, "a, b is passed more"),
         ({"comment": None}, "  - comment - "),
         ({"transition_id": 31}, "  - transition_id - Input should be a valid string (got 31)"),
     ],
@@ -82,6 +100,16 @@ def test_an_unclear_change_is_refused_before_any_request(
     [
         ({"resolution": "Done"}, {"resolution": None}, "resolution was to be 'Done' and is None"),
         ({"resolution": None}, {"resolution": {"name": "Done"}}, "resolution was to be None and is 'Done'"),
+        (
+            {"update": {"resolution": [{"set": {"name": "Done"}}]}},
+            {"resolution": {"name": "Won't Do"}},
+            "resolution was to be 'Done' and is \"Won't Do\"",
+        ),
+        (
+            {"update": {"resolution": [{"set": None}]}, "fields": {"a": 1}},
+            {"resolution": {"name": "Done"}, "a": 1},
+            "resolution was to be None and is 'Done'",
+        ),
         ({"fields": {"customfield_1": 1}}, {}, "customfield_1 is missing"),
     ],
 )
@@ -92,6 +120,24 @@ def test_a_field_that_jira_has_not_taken_is_an_error_after_the_transition(
     text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, **params)
     assert why in text
     assert "The transition was made, do not repeat it." in text
+
+
+@pytest.mark.parametrize(
+    ("params", "fields", "a_page"),
+    [
+        ({}, "status", False),
+        ({"resolution": "Done"}, "resolution,status", False),
+        ({"fields": {"b": 1}, "update": {"a": [{"add": 1}]}}, "a,b,status", False),
+        ({"comment": "done", "resolution": None}, "comment,resolution,status", True),
+    ],
+)
+def test_after_an_unknown_outcome_the_hint_names_what_was_sent(
+    jira: Jira, agent: Agent, params: dict[str, Any], fields: str, a_page: bool
+) -> None:
+    jira.on(*MOVE, httpx2.Response(502, text="bad gateway"))
+    text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, **params)
+    assert f'params={{"issue_key": "X-1", "fields": "{fields}"}})' in text
+    assert ("If its total is more" in text) == a_page
 
 
 def test_values_as_jira_takes_them_are_no_error(jira: Jira, agent: Agent) -> None:

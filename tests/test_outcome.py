@@ -132,7 +132,7 @@ def test_what_was_certainly_not_done_is_not_said_to_be_unknown(
 READ_BACK = {
     "AssignIssue": 'params={"issue_key": "X-1", "fields": "assignee"}',
     "UnassignIssue": 'params={"issue_key": "X-1", "fields": "assignee"}',
-    "TransitionIssue": 'params={"issue_key": "X-1", "fields": "status,resolution"}',
+    "TransitionIssue": 'params={"issue_key": "X-1", "fields": "resolution,status"}',
 }
 
 

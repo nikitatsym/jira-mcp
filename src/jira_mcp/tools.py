@@ -1,7 +1,7 @@
 """The operations of the server; each one makes its requests itself, so that the tests can read them."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Annotated, Any
@@ -21,6 +21,7 @@ from .prepare import (
     require_brief,
     text_to_adf,
     transition_changes,
+    values_set,
 )
 from .saved import (
     check_attached,
@@ -81,7 +82,7 @@ def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
         raise APIError(200, "GET", path, f"got {more}the {size} bytes that the attachment has")
 
 
-def _fields_csv(fields: dict[str, Any]) -> str:
+def _fields_csv(fields: Iterable[str]) -> str:
     return ",".join(sorted(fields))
 
 
@@ -750,7 +751,12 @@ def transition_issue(
         ),
     ] = UNSET,
     comment: Annotated[
-        str | Unset, Field(description="Plain text, no markdown, to add as a comment.")
+        str | Unset,
+        Field(
+            description="Plain text, no markdown, to add as a comment. Everybody who sees the issue "
+            "can read it, in Jira Service Management the customer too; for a restricted one call "
+            "jira_write.AddComment."
+        ),
     ] = UNSET,
     fields: Annotated[
         dict[str, Any] | Unset,
@@ -763,7 +769,8 @@ def transition_issue(
         dict[str, FieldActions] | Unset,
         Field(
             description="Actions on fields, by the id of the field, for what the other params "
-            "cannot say. A field can be only in one of them."
+            "cannot say. A field can be only in one of them. The result is checked only for a "
+            "field whose one action is set."
         ),
     ] = UNSET,
 ) -> None:
@@ -775,17 +782,21 @@ def transition_issue(
     if body_update:
         body["update"] = body_update
 
-    look = _read("GetIssue", issue_key=issue_key, fields="status,resolution")
+    sent = _fields_csv({"status", *body_fields, *body_update})
+    if comment is UNSET:
+        look = _read("GetIssue", issue_key=issue_key, fields=sent)
+    else:
+        look = _read_page(issue_key, sent)
     get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
-    if body_fields:
+    if asked := body_fields | values_set(body_update):
         with explained(
             lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
         ):
             received = get_client().get(
-                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(body_fields)}
+                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(asked)}
             )
-            check_fields(body_fields, received)
+            check_fields(asked, received)
 
 
 @server.op(jira_execute)

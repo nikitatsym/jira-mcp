@@ -82,7 +82,7 @@ def _clear_actions(actions: list[FieldAction]) -> list[FieldAction]:
     return actions
 
 
-FieldActions = Annotated[list[FieldAction], AfterValidator(_clear_actions)]
+FieldActions = Annotated[list[FieldAction], Field(min_length=1), AfterValidator(_clear_actions)]
 
 
 _MOMENT = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)", re.ASCII)

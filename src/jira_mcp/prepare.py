@@ -66,13 +66,29 @@ def transition_changes(
     short_update = {} if comment is UNSET else {"comment": [{"add": {"body": text_to_adf(comment)}}]}
     fields = {} if fields is UNSET else fields
     update = {} if update is UNSET else update
-    named = [*short_fields, *short_update, *fields, *update]
+    # Nothing checks the audience there, so with a misspelled one everybody could read the text.
+    if "comment" in fields or "comment" in update:
+        raise ToolError(
+            "Nothing was sent: pass a comment as the param comment, which everybody who sees the "
+            "issue can read, or add a restricted one with jira_write.AddComment and its param "
+            "visibility."
+        )
+    named = [*short_fields, *fields, *update]
     if twice := sorted({name for name in named if named.count(name) > 1}):
         raise ToolError(
             f"Nothing was sent: {', '.join(twice)} is passed more than once. Pass it in one place: "
             "the param of its own, fields or update."
         )
     return short_fields | fields, short_update | dict(update)
+
+
+def values_set(update: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """The fields that are only set. What other actions make of a field, the request does not tell."""
+    return {
+        name: actions[0]["set"]
+        for name, actions in update.items()
+        if len(actions) == 1 and "set" in actions[0]
+    }
 
 
 def _by_name(names: list[str]) -> list[dict[str, str]]:
