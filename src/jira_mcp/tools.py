@@ -80,24 +80,32 @@ def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
         raise APIError(200, "GET", path, f"got {more}the {size} bytes that the attachment has")
 
 
+def _issue_error(row: dict[str, Any]) -> str:
+    return f"{id_of(row)}: {row.get('errorMessage')}"
+
+
 def _with_descriptions(found: dict[str, Any]) -> dict[str, Any]:
     """The issues of the Agile API with their descriptions, which it has only in wiki markup."""
     ids = short.rows(found.get("issues"), "issues", id_of)
     # Jira takes at most 100 issues in a request.
-    pages = [
+    pages = (
         get_client().fetch(
             "/rest/api/3/issue/bulkfetch",
             json={"issueIdsOrKeys": [*some], "fields": ["description"]},
         )
         for some in itertools.batched(ids, 100)
-    ]
-    shown = {
-        issue_id: fields
-        for page in pages
-        for issue_id, fields in short.rows(
+    )
+    shown: dict[str, dict[str, Any]] = {}
+    for page in pages:
+        # Not for an issue that is gone or hidden: Jira leaves that one out without a word.
+        if failed := short.rows(page.get("issueErrors", []), "issueErrors", _issue_error):
+            raise ToolError(
+                f"Jira could not read all issues of the list, by their ids: {'; '.join(failed)}. "
+                "Try again, or with a smaller limit."
+            )
+        shown |= short.rows(
             page.get("issues"), "issues", lambda row: (id_of(row), fields_of(row))
         )
-    }
     issues = [
         row | {"fields": fields_of(row) | shown.get(issue_id, {})}
         for issue_id, row in zip(ids, found["issues"], strict=True)
@@ -194,7 +202,8 @@ def search_issues(
 ) -> dict[str, Any]:
     """Search issues with JQL, page by page.
 
-    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none. A row
+    without brief is one whose description Jira does not show.
     A new or changed issue is found only after a while. A project, a field or a value that does not
     exist gives no rows and no error, so check the names if there are none.
     """
@@ -387,7 +396,8 @@ def list_sprints(
 def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
     """Get the first issues in a sprint. SearchIssues with sprint = <id> has all, page by page.
 
-    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none. A row
+    without brief is one whose description Jira does not show.
     """
     found = get_client().get(
         f"/rest/agile/1.0/sprint/{sprint_id}/issue",
@@ -400,7 +410,8 @@ def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
 def get_board_backlog(board_id: int, limit: Limit = 20) -> dict[str, Any]:
     """Get the first issues in the backlog of a board.
 
-    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none. A row
+    without brief is one whose description Jira does not show.
     """
     found = get_client().get(
         f"/rest/agile/1.0/board/{board_id}/backlog",

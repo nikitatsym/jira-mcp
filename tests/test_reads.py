@@ -373,6 +373,28 @@ def test_descriptions_are_fetched_by_the_hundred(
 
 
 @agile
+@pytest.mark.parametrize("failed", [["0"], ["100"], ["3", "7"]], ids=["first", "second batch", "two"])
+def test_an_issue_that_jira_could_not_read_is_an_error_and_no_row_without_brief(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str, failed: list[str]
+) -> None:
+    def documents(_: httpx2.Request) -> httpx2.Response:
+        asked = jira.sent("POST")[-1]["issueIdsOrKeys"]
+        shown = [{"id": n, "fields": {"description": None}} for n in asked if n not in failed]
+        errors = [{"id": n, "errorMessage": f"timeout {n}"} for n in asked if n in failed]
+        return httpx2.Response(200, json={"issues": shown, "issueErrors": errors})
+
+    jira.on("POST", BULK, documents)
+    rows = [{"id": str(n), "key": f"X-{n}", "fields": {}} for n in range(101)]
+    jira.on("GET", path, {"issues": rows})
+    text = agent.refusal("jira_read", operation, **params, limit=101)
+    reasons = "; ".join(f"{n}: timeout {n}" for n in failed)
+    assert text == (
+        f"Jira could not read all issues of the list, by their ids: {reasons}. "
+        "Try again, or with a smaller limit."
+    )
+
+
+@agile
 def test_without_the_descriptions_a_list_is_an_error_and_no_change(
     jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
 ) -> None:
