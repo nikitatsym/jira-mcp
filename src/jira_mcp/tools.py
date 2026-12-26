@@ -1,45 +1,29 @@
-"""Jira tool operations. All public functions are auto-registered as MCP tools."""
+"""The operations of the server; each one makes its requests itself, so that the tests can read them."""
 
-from __future__ import annotations
-
-import os
-import tempfile
-from contextvars import ContextVar
+from collections.abc import Iterator
 from importlib.metadata import version
 from typing import Annotated, Any
 
-import httpx
+import httpx2
+from mcp_plinth import ROOT, UNSET, APIError, InputFile, Server, ToolError, Unset
 from pydantic import Field
 
-from .client import APIError, JiraClient
+from .client import JiraClient
+from .config import Settings
+from .outcome import explained
 from .prepare import (
-    UncheckedIssueError,
     adf_to_text,
     build_payload,
     check_visibility,
-    ok,
     prepare_issue_fields,
     text_to_adf,
     validate_brief,
     verify_response,
     verify_restricted,
 )
-from .registry import ROOT, UNSET, Group, op
 
-# ── Client singleton ──────────────────────────────────────────────────
-
-# Set by a host serving several Jira instances in one process; unset means the module singleton.
-client_var: ContextVar[JiraClient | None] = ContextVar("jira_client", default=None)
-_client: JiraClient | None = None
-
-
-def get_client() -> JiraClient:
-    global _client
-    if (bound := client_var.get()) is not None:
-        return bound
-    if _client is None:
-        _client = JiraClient()
-    return _client
+server = Server("jira", settings=Settings, client=JiraClient)
+get_client = server.get_client
 
 
 # ── Slim helpers ──────────────────────────────────────────────────────
@@ -101,6 +85,12 @@ def _slim_comment(comment: dict) -> dict:
     return result
 
 
+def _slim_issues(page: dict[str, Any]) -> dict[str, Any]:
+    if "issues" in page:
+        page["issues"] = [_slim_issue(issue) for issue in page["issues"]]
+    return page
+
+
 def _clean_issue(issue: dict) -> None:
     """Remove noise from a full issue response (in-place)."""
     fields = issue.get("fields")
@@ -126,6 +116,22 @@ def _strip_avatars(obj):
             _strip_avatars(item)
 
 
+def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
+    """The body, which has to have `size` bytes: an error here leaves no file and no link."""
+    path = response.request.url.path
+    if response.status_code != 200:
+        raise APIError(response.status_code, "GET", path, "expected the whole file with status 200")
+    got = 0
+    for chunk in response.iter_bytes():
+        got += len(chunk)
+        if got > size:
+            break
+        yield chunk
+    if got != size:
+        more = "more than " if got > size else f"{got} of "
+        raise APIError(200, "GET", path, f"got {more}the {size} bytes that the attachment has")
+
+
 def _fields_csv(payload: dict) -> str:
     """CSV of wire-keys from a prepared field payload — for ?fields= queries."""
     return ",".join(sorted(payload.keys()))
@@ -133,49 +139,52 @@ def _fields_csv(payload: dict) -> str:
 
 # ── Groups ────────────────────────────────────────────────────────────
 
-jira_read = Group(
+_USAGE = """
+
+"operation" is the name of an operation, "params" an object with its parameters.
+operation="$help" lists the operations, a line each.
+operation="$help", params={"search": "attachment"} shows the parameters of those with "attachment"
+in the name or the description, and names those in the other groups.
+operation="$schema", params={"op": "<OpName>"} describes one operation in full, with its limits.
+
+Example: """
+
+jira_read = server.group(
     "jira_read",
-    "Query Jira data (safe, read-only).\n\n"
-    "Call with operation=\"$help\" to list all available read operations.\n"
-    "Otherwise pass the operation name and a JSON object with parameters.\n\n"
-    "Example: jira_read(operation=\"$SearchIssues\", "
-    "params={\"jql\": \"project = PROJ AND status = Open\"})",
+    "Read from Jira: issues, comments, attachments, projects, boards, users. Changes nothing."
+    + _USAGE
+    + 'jira_read(operation="$SearchIssues", params={"jql": "project = PROJ AND status = Open"})',
 )
 
-jira_write = Group(
+jira_write = server.group(
     "jira_write",
-    "Create or update Jira resources (non-destructive).\n\n"
-    "Call with operation=\"$help\" to list all available write operations.\n"
-    "Otherwise pass the operation name and a JSON object with parameters.\n\n"
-    "Example: jira_write(operation=\"$CreateIssue\", "
-    "params={\"project_key\": \"PROJ\", \"issue_type\": \"Task\", \"summary\": \"Fix login bug\"})",
+    "Create and update things in Jira: issues, comments, links, worklogs, attachments."
+    + _USAGE
+    + 'jira_write(operation="$CreateIssue", params={"project_key": "PROJ", "issue_type": "Task", '
+    '"summary": "Fix login bug"})',
 )
 
-jira_execute = Group(
+jira_execute = server.group(
     "jira_execute",
-    "Trigger Jira state changes (transition, assign, unassign).\n\n"
-    "Distinct from write because these are side-effects on existing issues "
-    "rather than resource creation.\n\n"
-    "Call with operation=\"$help\" to list all available execute operations.\n\n"
-    "Example: jira_execute(operation=\"$TransitionIssue\", "
-    "params={\"issue_key\": \"PROJ-1\", \"transition_id\": \"31\"})",
+    "Move an issue in Jira through its workflow, and assign or unassign it."
+    + _USAGE
+    + 'jira_execute(operation="$TransitionIssue", params={"issue_key": "PROJ-1", '
+    '"transition_id": "31"})',
 )
 
-jira_delete = Group(
+jira_delete = server.group(
     "jira_delete",
-    "Delete Jira resources (destructive, irreversible).\n\n"
-    "Call with operation=\"$help\" to list all available delete operations.\n"
-    "Otherwise pass the operation name and a JSON object with parameters.\n\n"
-    "Example: jira_delete(operation=\"$DeleteIssue\", "
-    "params={\"issue_key\": \"PROJ-123\"})",
+    "Delete things in Jira for good: issues, comments, links, worklogs, attachments."
+    + _USAGE
+    + 'jira_delete(operation="$DeleteIssue", params={"issue_key": "PROJ-123"})',
 )
 
 
 # ── Standalone ────────────────────────────────────────────────────────
 
 
-@op(ROOT)
-def jira_version():
+@server.op(ROOT)
+def jira_version() -> dict[str, Any]:
     """Get the Jira MCP server version and service status."""
     return {"mcp": version("jira-mcp"), "service": get_client().check()}
 
@@ -183,13 +192,13 @@ def jira_version():
 # ── Read operations ──────────────────────────────────────────────────
 
 
-@op(jira_read)
+@server.op(jira_read)
 def search_issues(
     jql: str,
     limit: int = 20,
-    next_page_token: str | None = None,
+    next_page_token: str | Unset = UNSET,
     fields: Annotated[
-        str,
+        str | Unset,
         Field(description="Comma-separated wire field names to fetch. Override the default slim set. When set, the response is returned as-is without the slim-issue transform."),
     ] = UNSET,
 ):
@@ -197,26 +206,24 @@ def search_issues(
     explicit_fields = fields is not UNSET
     fields_str = fields if explicit_fields else ",".join(_SLIM_ISSUE_FIELDS)
     params: dict = {"jql": jql, "maxResults": limit, "fields": fields_str}
-    if next_page_token is not None:
+    if next_page_token is not UNSET:
         params["nextPageToken"] = next_page_token
     data = get_client().get(
         "/rest/api/3/search/jql",
         params=params,
     )
-    if not explicit_fields and isinstance(data, dict) and "issues" in data:
-        data["issues"] = [_slim_issue(i) for i in data["issues"]]
-    return data
+    return data if explicit_fields else _slim_issues(data)
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_issue(
     issue_key: str,
     fields: Annotated[
-        str,
+        str | Unset,
         Field(description="Comma-separated wire field names. Override the default full fetch. When set, the slim/clean transform is skipped so the caller receives exactly what they asked for."),
     ] = UNSET,
     expand: Annotated[
-        str,
+        str | Unset,
         Field(description="Comma-separated expand directives (e.g. 'names,renderedFields,changelog'). Pass-through to Jira."),
     ] = UNSET,
 ):
@@ -233,7 +240,7 @@ def get_issue(
     return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_issue_comments(issue_key: str, limit: int = 20):
     """Get comments on an issue."""
     data = get_client().get(
@@ -245,13 +252,13 @@ def get_issue_comments(issue_key: str, limit: int = 20):
     return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_issue_transitions(issue_key: str):
     """Get available status transitions for an issue."""
     return get_client().get(f"/rest/api/3/issue/{issue_key}/transitions")
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_issue_watchers(issue_key: str):
     """Get watchers of an issue."""
     data = get_client().get(f"/rest/api/3/issue/{issue_key}/watchers")
@@ -260,7 +267,7 @@ def get_issue_watchers(issue_key: str):
     return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_issue_changelog(issue_key: str, limit: int = 20):
     """Get history of field changes on an issue."""
     data = get_client().get(
@@ -272,7 +279,7 @@ def get_issue_changelog(issue_key: str, limit: int = 20):
     return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_issue_links(issue_key: str):
     """List issue links. Slim shape {id, type, direction, other_key} for DeleteIssueLink discovery."""
     data = get_client().get(
@@ -306,7 +313,7 @@ def list_issue_links(issue_key: str):
     return out
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_projects(limit: int = 20):
     """List all accessible projects."""
     data = get_client().get(
@@ -318,40 +325,36 @@ def list_projects(limit: int = 20):
     return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_project(project_key: str):
     """Get full detail of a project."""
     return get_client().get(f"/rest/api/3/project/{project_key}")
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_statuses():
     """List all issue statuses."""
-    data = get_client().get("/rest/api/3/status")
-    if isinstance(data, list):
-        return [{"id": s.get("id"), "name": s.get("name"),
-                 "category": s.get("statusCategory", {}).get("name")}
-                for s in data if isinstance(s, dict)]
-    return data
+    data = get_client().get_list("/rest/api/3/status")
+    return [{"id": s.get("id"), "name": s.get("name"),
+             "category": s.get("statusCategory", {}).get("name")}
+            for s in data if isinstance(s, dict)]
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_priorities():
     """List all issue priorities."""
-    return get_client().get("/rest/api/3/priority")
+    return get_client().get_list("/rest/api/3/priority")
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_fields():
     """List all fields including custom fields."""
-    data = get_client().get("/rest/api/3/field")
-    if isinstance(data, list):
-        return [{"id": f.get("id"), "name": f.get("name"), "custom": f.get("custom")}
-                for f in data if isinstance(f, dict)]
-    return data
+    data = get_client().get_list("/rest/api/3/field")
+    return [{"id": f.get("id"), "name": f.get("name"), "custom": f.get("custom")}
+            for f in data if isinstance(f, dict)]
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_issue_types(project_key: str):
     """List issue types available in a project."""
     return get_client().get(
@@ -359,7 +362,7 @@ def list_issue_types(project_key: str):
     )
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_labels(limit: int = 20):
     """List all labels."""
     return get_client().get(
@@ -368,44 +371,39 @@ def list_labels(limit: int = 20):
     )
 
 
-@op(jira_read)
+@server.op(jira_read)
 def search_users(query: str, limit: int = 20):
     """Search for users by name or email."""
-    data = get_client().get(
+    data = get_client().get_list(
         "/rest/api/3/user/search",
         params={"query": query, "maxResults": limit},
     )
-    if isinstance(data, list):
-        return _slim_list(data, _SLIM_USER_FIELDS)
-    return data
+    return _slim_list(data, _SLIM_USER_FIELDS)
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_myself():
     """Get the current authenticated user."""
-    data = get_client().get("/rest/api/3/myself")
-    if isinstance(data, dict):
-        return _slim(data, _SLIM_USER_FIELDS)
-    return data
+    return _slim(get_client().get("/rest/api/3/myself"), _SLIM_USER_FIELDS)
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_components(project_key: str):
     """List components in a project."""
-    return get_client().get(f"/rest/api/3/project/{project_key}/components")
+    return get_client().get_list(f"/rest/api/3/project/{project_key}/components")
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_versions(project_key: str):
     """List versions/releases in a project."""
-    return get_client().get(f"/rest/api/3/project/{project_key}/versions")
+    return get_client().get_list(f"/rest/api/3/project/{project_key}/versions")
 
 
-@op(jira_read)
-def list_boards(project_key: str | None = None, limit: int = 20):
+@server.op(jira_read)
+def list_boards(project_key: str | Unset = UNSET, limit: int = 20):
     """List agile boards, optionally filtered by project."""
     params: dict = {"maxResults": limit}
-    if project_key is not None:
+    if project_key is not UNSET:
         params["projectKeyOrId"] = project_key
     data = get_client().get("/rest/agile/1.0/board", params=params)
     if isinstance(data, dict) and "values" in data:
@@ -413,11 +411,11 @@ def list_boards(project_key: str | None = None, limit: int = 20):
     return data
 
 
-@op(jira_read)
-def list_sprints(board_id: int, state: str | None = None, limit: int = 20):
+@server.op(jira_read)
+def list_sprints(board_id: int, state: str | Unset = UNSET, limit: int = 20):
     """List sprints for a board. State: active, closed, future."""
     params: dict = {"maxResults": limit}
-    if state is not None:
+    if state is not UNSET:
         params["state"] = state
     return get_client().get(
         f"/rest/agile/1.0/board/{board_id}/sprint",
@@ -425,31 +423,23 @@ def list_sprints(board_id: int, state: str | None = None, limit: int = 20):
     )
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_sprint_issues(sprint_id: int, limit: int = 20):
     """Get issues in a sprint."""
-    data = get_client().get(
-        f"/rest/agile/1.0/sprint/{sprint_id}/issue",
-        params={"maxResults": limit},
+    return _slim_issues(
+        get_client().get(f"/rest/agile/1.0/sprint/{sprint_id}/issue", params={"maxResults": limit})
     )
-    if isinstance(data, dict) and "issues" in data:
-        data["issues"] = [_slim_issue(i) for i in data["issues"]]
-    return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_board_backlog(board_id: int, limit: int = 20):
     """Get backlog issues for a board."""
-    data = get_client().get(
-        f"/rest/agile/1.0/board/{board_id}/backlog",
-        params={"maxResults": limit},
+    return _slim_issues(
+        get_client().get(f"/rest/agile/1.0/board/{board_id}/backlog", params={"maxResults": limit})
     )
-    if isinstance(data, dict) and "issues" in data:
-        data["issues"] = [_slim_issue(i) for i in data["issues"]]
-    return data
 
 
-@op(jira_read)
+@server.op(jira_read)
 def list_attachments(issue_key: str):
     """List attachments on an issue."""
     data = get_client().get(
@@ -460,82 +450,80 @@ def list_attachments(issue_key: str):
     return _slim_list(attachments, _SLIM_ATTACHMENT_FIELDS)
 
 
-@op(jira_read)
+@server.op(jira_read)
 def get_attachment(attachment_id: str):
     """Get full metadata of an attachment."""
     return get_client().get(f"/rest/api/3/attachment/{attachment_id}")
 
 
-@op(jira_read)
-def download_attachment(attachment_id: str, path: str | None = None):
-    """Download an attachment. Omit path to save to a fresh per-call temp dir. Returns saved filepath and size."""
+@server.op(jira_read)
+def download_attachment(attachment_id: str) -> dict[str, Any]:
+    """Get the file of an attachment."""
     meta = get_client().get(f"/rest/api/3/attachment/{attachment_id}")
-    if path is None:
-        filename = os.path.basename(
-            meta.get("filename", "") or ""
-        ) or f"attachment_{attachment_id}"
-        filename = filename[:255]
-        path = os.path.join(tempfile.mkdtemp(prefix="jira_mcp_"), filename)
-    r = get_client().get_raw(f"/rest/api/3/attachment/content/{attachment_id}")
-    with open(path, "wb") as f:
-        f.write(r.content)
-    return {"path": path, "size": len(r.content), "filename": os.path.basename(path)}
+    name, size = meta.get("filename"), meta.get("size")
+    if not isinstance(name, str) or type(size) is not int:
+        raise ValueError(f"the metadata of attachment {attachment_id} have no filename or no size")
+    # Without redirect=false Jira sends the caller to a storage, where nothing is to be asked for.
+    with get_client().stream(
+        f"/rest/api/3/attachment/content/{attachment_id}", params={"redirect": False}
+    ) as response:
+        return server.save_file(name, _whole_file(response, size))
 
 
 # ── Write operations ─────────────────────────────────────────────────
 
 
-@op(jira_write)
+@server.op(jira_write)
 def create_issue(
     project_key: str,
     issue_type: str,
     summary: str,
     description: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Plain text (converted to ADF). Must contain <brief>summary</brief> when MCP_JIRA_BRIEF_MAX>0 (default 100). Set the env var to 0 to disable. Sent as fields.description on the wire."),
     ] = UNSET,
     priority: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Priority name e.g. 'High'. Pass null to clear (where the screen allows). Wrapped as {'name': ...}."),
     ] = UNSET,
     assignee: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="accountId of the assignee, NOT email or username. Pass null to leave unassigned. Wrapped as {'accountId': ...}."),
     ] = UNSET,
     reporter: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="accountId of the reporter. Pass null to reset to project default (may be substituted server-side). Wrapped as {'accountId': ...}."),
     ] = UNSET,
     parent_key: Annotated[
-        str,
+        str | Unset,
         Field(description="Parent issue key (e.g. 'STS-238'). For Epic Link on company-managed projects use custom_fields={'customfield_<id>': key} instead. Sent as fields.parent.key."),
     ] = UNSET,
     due_date: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Due date YYYY-MM-DD. Pass null to clear. Sent as fields.duedate on the wire (Python param uses snake_case)."),
     ] = UNSET,
     environment: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Free-text environment field (converted to ADF). Pass null to clear."),
     ] = UNSET,
     labels: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Label strings. Pass [] to clear (cannot be null)."),
     ] = UNSET,
     components: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Component names. Pass [] to clear. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     fix_versions: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Fix-version names. Pass [] to clear. Sent as fields.fixVersions on the wire. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     affects_versions: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Affects-version names. Sent as fields.versions on the wire. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     custom_fields: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Map of customfield_NNNNN → value, merged flat into fields. Collisions with named params or wire-shape names (parent/assignee/...) are rejected fail-fast — use the named param instead."),
     ] = UNSET,
 ):
@@ -561,82 +549,77 @@ def create_issue(
     fields["project"] = {"key": project_key}
     fields["issuetype"] = {"name": issue_type}
 
-    created = get_client().post("/rest/api/3/issue", json={"fields": fields})
-    issue_key = created.get("key") if isinstance(created, dict) else None
-    if issue_key is None:
-        raise ValueError(
-            f"Unexpected create response: {created!r}. Expected an object "
-            "with 'key'. The issue may or may not have been created."
-        )
+    created = get_client().post_object("/rest/api/3/issue", json={"fields": fields})
+    key = created.get("key")
+    if not isinstance(key, str) or not key:
+        raise ValueError("Jira has created the issue, but its answer has no key")
 
-    verify_fields = {k: v for k, v in fields.items() if k not in ("project", "issuetype")}
-    if verify_fields:
-        try:
-            received = get_client().get(
-                f"/rest/api/3/issue/{issue_key}",
-                params={"fields": _fields_csv(verify_fields)},
-            )
-            verify_response(verify_fields, received)
-        except (ValueError, APIError, httpx.RequestError) as exc:
-            raise UncheckedIssueError(issue_key, exc) from exc
+    asked = {k: v for k, v in fields.items() if k not in ("project", "issuetype")}
+    with explained(
+        lambda _: f"Issue {key} was created, do not create it again: only the check after it failed."
+    ):
+        received = get_client().get(
+            f"/rest/api/3/issue/{key}", params={"fields": _fields_csv(asked)}
+        )
+        verify_response(asked, received)
     return created
 
 
-@op(jira_write)
+@server.op(jira_write)
 def update_issue(
     issue_key: str,
     summary: Annotated[
-        str,
+        str | Unset,
         Field(description="New summary. Cannot be cleared — omit to leave unchanged."),
     ] = UNSET,
     description: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Plain text (converted to ADF). Must contain <brief>summary</brief> when MCP_JIRA_BRIEF_MAX>0. Pass null to clear. Sent as fields.description."),
     ] = UNSET,
     priority: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Priority name. Pass null to clear (where screen allows). Wrapped as {'name': ...}."),
     ] = UNSET,
     assignee: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="accountId. Pass null to unassign. NOTE: this also exists as a dedicated jira_execute.AssignIssue op; either works."),
     ] = UNSET,
     reporter: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="accountId. Pass null to reset to project default."),
     ] = UNSET,
     due_date: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="YYYY-MM-DD. Pass null to clear. Sent as fields.duedate."),
     ] = UNSET,
     environment: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Plain text (converted to ADF). Pass null to clear."),
     ] = UNSET,
     labels: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Replace label list. Pass [] to clear."),
     ] = UNSET,
     components: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Component names. Pass [] to clear. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     fix_versions: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Fix-version names. Sent as fields.fixVersions. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     affects_versions: Annotated[
-        list[str],
+        list[str] | Unset,
         Field(description="Affects-version names. Sent as fields.versions. Wrapped as [{'name': ...}, ...]."),
     ] = UNSET,
     custom_fields: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="customfield_NNNNN map, flat-merged. Rejected if it contains 'resolution' — use transition_issue instead."),
     ] = UNSET,
 ):
     """Update an issue. Only provided fields change. For resolution use TransitionIssue."""
     if isinstance(custom_fields, dict) and "resolution" in custom_fields:
-        raise ValueError(
+        raise ToolError(
             "Setting 'resolution' via update_issue is rejected — most Jira "
             "workflows don't expose resolution on the edit-issue screen and "
             "the field is silently dropped. Use jira_execute.TransitionIssue "
@@ -663,21 +646,21 @@ def update_issue(
     if not fields:
         return {"status": "ok", "note": "no fields to update"}
 
-    received = get_client().put(
+    received = get_client().put_object(
         f"/rest/api/3/issue/{issue_key}",
         params={"returnIssue": "true", "expand": "names"},
         json={"fields": fields},
     )
     verify_response(fields, received)
-    return ok(received)
+    return received
 
 
-@op(jira_write)
+@server.op(jira_write)
 def add_comment(
     issue_key: str,
     body: str,
     visibility: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Restrict the comment to a role or group: {'type': 'role'|'group', 'value': '<name>'}. Omit for unrestricted."),
     ] = UNSET,
 ):
@@ -686,7 +669,7 @@ def add_comment(
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
-    received = get_client().post(
+    received = get_client().post_object(
         f"/rest/api/3/issue/{issue_key}/comment",
         json=payload,
     )
@@ -694,13 +677,13 @@ def add_comment(
     return received
 
 
-@op(jira_write)
+@server.op(jira_write)
 def update_comment(
     issue_key: str,
     comment_id: str,
     body: str,
     visibility: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Restrict the comment to a role or group. Same shape as add_comment.visibility."),
     ] = UNSET,
 ):
@@ -709,7 +692,7 @@ def update_comment(
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
-    received = get_client().put(
+    received = get_client().put_object(
         f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
         json=payload,
     )
@@ -717,61 +700,58 @@ def update_comment(
     return received
 
 
-@op(jira_write)
+@server.op(jira_write)
 def add_watcher(issue_key: str, account_id: str):
     """Add a watcher to an issue."""
-    return ok(get_client().post(
-        f"/rest/api/3/issue/{issue_key}/watchers",
-        json=account_id,
-    ))
+    return get_client().post(f"/rest/api/3/issue/{issue_key}/watchers", json=account_id)
 
 
-@op(jira_write)
+@server.op(jira_write)
 def create_issue_link(type: str, inward_issue: str, outward_issue: str):
     """Link two issues. Type e.g. 'Blocks', 'Duplicate', 'Relates'."""
-    return ok(get_client().post(
+    return get_client().post(
         "/rest/api/3/issueLink",
         json={
             "type": {"name": type},
             "inwardIssue": {"key": inward_issue},
             "outwardIssue": {"key": outward_issue},
         },
-    ))
+    )
 
 
-@op(jira_write)
+@server.op(jira_write)
 def add_worklog(
     issue_key: str,
     time_spent: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Jira format e.g. '2h 30m', '1d'. Mutually exclusive with time_spent_seconds — passing both is rejected (Jira would silently pick one)."),
     ] = UNSET,
     time_spent_seconds: Annotated[
-        int | None,
+        int | None | Unset,
         Field(description="Integer seconds. Mutually exclusive with time_spent."),
     ] = UNSET,
     comment: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Plain text (converted to ADF)."),
     ] = UNSET,
     started: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="ISO timestamp e.g. '2026-06-08T10:00:00.000+0000'. Defaults to now if omitted."),
     ] = UNSET,
     visibility: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Restrict to role/group: {'type': 'role'|'group', 'value': '<name>'}."),
     ] = UNSET,
 ):
     """Add a worklog entry. Pass exactly one of time_spent or time_spent_seconds."""
     if time_spent is not UNSET and time_spent_seconds is not UNSET:
-        raise ValueError(
+        raise ToolError(
             "Pass exactly one of time_spent (Jira format e.g. '2h 30m') or "
             "time_spent_seconds (int) — Jira accepts only one and silently "
             "picks one when both are sent."
         )
     if time_spent is UNSET and time_spent_seconds is UNSET:
-        raise ValueError(
+        raise ToolError(
             "Either time_spent or time_spent_seconds must be set."
         )
     check_visibility(visibility)
@@ -786,42 +766,41 @@ def add_worklog(
         body["started"] = started
     if visibility is not UNSET:
         body["visibility"] = visibility
-    received = get_client().post(f"/rest/api/3/issue/{issue_key}/worklog", json=body)
+    received = get_client().post_object(f"/rest/api/3/issue/{issue_key}/worklog", json=body)
     verify_restricted("worklog", issue_key, received, visibility)
     return received
 
 
-@op(jira_write)
-def upload_attachment(issue_key: str, file_path: str):
-    """Upload a local file as attachment. Reads file_path with no sandboxing."""
-    with open(file_path, "rb") as f:
-        return ok(get_client().post_multipart(
-            f"/rest/api/3/issue/{issue_key}/attachments",
-            files={"file": (os.path.basename(file_path), f)},
-        ))
+@server.op(jira_write)
+def upload_attachment(issue_key: str, attachment: InputFile) -> list[Any]:
+    """Attach a file to an issue."""
+    return get_client().upload(
+        f"/rest/api/3/issue/{issue_key}/attachments",
+        files={"file": (attachment.name, attachment.file)},
+    )
 
 
 # ── Execute operations (state changes on existing issues) ────────────
 
 
-@op(jira_execute)
+@server.op(jira_execute)
 def transition_issue(
     issue_key: str,
     transition_id: str,
     resolution: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Resolution name (e.g. 'Done', \"Won't Do\"). Sent as fields.resolution={'name': value}. SOME workflows reject this shape and require the update.resolution=[{'set': {'name': value}}] form — if you get a 'field resolution cannot be set' error, retry passing the same value via the update= param instead."),
     ] = UNSET,
     comment: Annotated[
-        str | None,
+        str | None | Unset,
         Field(description="Plain text (converted to ADF). Adds a comment in the same call."),
     ] = UNSET,
     fields: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Additional field updates merged into body.fields during the transition. Wire-shape values."),
     ] = UNSET,
     update: Annotated[
-        dict,
+        dict[str, Any] | Unset,
         Field(description="Additional update operations merged into body.update. Wire-shape values, e.g. {'resolution': [{'set': {'name': 'Done'}}]}."),
     ] = UNSET,
 ):
@@ -859,7 +838,7 @@ def transition_issue(
     return {"status": "ok"}
 
 
-@op(jira_execute)
+@server.op(jira_execute)
 def assign_issue(
     issue_key: str,
     account_id: Annotated[
@@ -880,7 +859,7 @@ def assign_issue(
     assignee = fields_.get("assignee") if isinstance(fields_, dict) else None
     got = assignee.get("accountId") if isinstance(assignee, dict) else None
     if got != account_id:
-        raise ValueError(
+        raise ToolError(
             f"Assign-issue verification: requested accountId={account_id!r} "
             f"but issue {issue_key} now shows {got!r}. Jira may have "
             "substituted (unknown accountId → project default) or the "
@@ -889,7 +868,7 @@ def assign_issue(
     return {"status": "ok", "assignee": account_id}
 
 
-@op(jira_execute)
+@server.op(jira_execute)
 def unassign_issue(issue_key: str):
     """Unassign an issue. Dedicated op so omission of account_id can't unassign by accident."""
     get_client().put(
@@ -902,7 +881,7 @@ def unassign_issue(issue_key: str):
     )
     fields_ = received.get("fields", {}) if isinstance(received, dict) else {}
     if fields_.get("assignee") is not None:
-        raise ValueError(
+        raise ToolError(
             f"Unassign-issue verification: assignee on {issue_key} is "
             f"{fields_.get('assignee')!r}, expected null. The PUT silently "
             "did not clear it."
@@ -913,43 +892,43 @@ def unassign_issue(issue_key: str):
 # ── Delete operations ────────────────────────────────────────────────
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def delete_issue(issue_key: str, delete_subtasks: bool = False):
     """Delete an issue. Irreversible."""
     params = {}
     if delete_subtasks:
         params["deleteSubtasks"] = "true"
-    return ok(get_client().delete(f"/rest/api/3/issue/{issue_key}", params=params))
+    return get_client().delete(f"/rest/api/3/issue/{issue_key}", params=params)
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def delete_comment(issue_key: str, comment_id: str):
     """Delete a comment. Irreversible."""
-    return ok(get_client().delete(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}"))
+    return get_client().delete(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}")
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def delete_issue_link(link_id: str):
     """Delete an issue link."""
-    return ok(get_client().delete(f"/rest/api/3/issueLink/{link_id}"))
+    return get_client().delete(f"/rest/api/3/issueLink/{link_id}")
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def remove_watcher(issue_key: str, account_id: str):
     """Remove a watcher from an issue."""
-    return ok(get_client().delete(
+    return get_client().delete(
         f"/rest/api/3/issue/{issue_key}/watchers",
         params={"accountId": account_id},
-    ))
+    )
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def delete_worklog(issue_key: str, worklog_id: str):
     """Delete a worklog entry."""
-    return ok(get_client().delete(f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}"))
+    return get_client().delete(f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}")
 
 
-@op(jira_delete)
+@server.op(jira_delete)
 def delete_attachment(attachment_id: str):
     """Delete an attachment. Irreversible."""
-    return ok(get_client().delete(f"/rest/api/3/attachment/{attachment_id}"))
+    return get_client().delete(f"/rest/api/3/attachment/{attachment_id}")

@@ -1,90 +1,50 @@
-"""Tests for assign_issue (required account_id, value check) and unassign_issue (null body)."""
+"""AssignIssue and UnassignIssue: Jira answers the change with nothing, so it is read back."""
 
-from __future__ import annotations
+from typing import Any
 
-import json
-
-import httpx
+import httpx2
 import pytest
-from pydantic import ValidationError
+from conftest import Agent, Jira
 
-from jira_mcp.server import _build_params_model
-from jira_mcp.tools import assign_issue, unassign_issue
-
-
-def _put_then_get(returned_assignee: dict | None):
-    def _h(req: httpx.Request) -> httpx.Response:
-        if req.method == "PUT" and req.url.path.endswith("/assignee"):
-            return httpx.Response(204)
-        if req.method == "GET" and "/issue/" in req.url.path:
-            return httpx.Response(200, json={
-                "fields": {"assignee": returned_assignee},
-            })
-        return httpx.Response(500, json={"err": "unexpected"})
-
-    return _h
+ASSIGN = ("PUT", "/rest/api/3/issue/X-1/assignee")
+READ = ("GET", "/rest/api/3/issue/X-1")
 
 
-class TestRequiredContract:
-    """Three states of the account_id contract."""
-
-    def test_omit_account_id_raises(self):
-        model = _build_params_model(assign_issue)
-        with pytest.raises(ValidationError):
-            model.model_validate({"issue_key": "MCPT-1"})
-
-    def test_none_account_id_raises(self):
-        model = _build_params_model(assign_issue)
-        with pytest.raises(ValidationError):
-            model.model_validate({"issue_key": "MCPT-1", "account_id": None})
-
-    def test_string_account_id_passes(self, mock_jira):
-        mock_jira.handler(_put_then_get({"accountId": "abc123"}))
-        out = assign_issue(issue_key="MCPT-1", account_id="abc123")
-        assert out["status"] == "ok"
-        assert out["assignee"] == "abc123"
+@pytest.fixture(autouse=True)
+def accepts(jira: Jira) -> None:
+    jira.on(*ASSIGN, httpx2.Response(204))
 
 
-class TestPutBodyShape:
-    def test_put_sends_account_id(self, mock_jira):
-        mock_jira.handler(_put_then_get({"accountId": "abc123"}))
-        assign_issue(issue_key="MCPT-1", account_id="abc123")
-        put = next(r for r in mock_jira.requests if r.method == "PUT")
-        assert json.loads(put.content) == {"accountId": "abc123"}
+def _shows(jira: Jira, **fields: Any) -> None:
+    jira.on(*READ, {"key": "X-1", "fields": fields})
 
 
-class TestValueCheck:
-    def test_substituted_account_id_raises(self, mock_jira):
-        """Jira may swap an unknown accountId for project default — caught."""
-        mock_jira.handler(_put_then_get({"accountId": "project-default-user"}))
-        with pytest.raises(ValueError) as exc:
-            assign_issue(issue_key="MCPT-1", account_id="abc123")
-        msg = str(exc.value)
-        assert "abc123" in msg
-        assert "project-default-user" in msg
+def test_the_user_is_assigned_and_read_back(jira: Jira, agent: Agent) -> None:
+    _shows(jira, assignee={"accountId": "a-1"})
+
+    answer = agent.call("jira_execute", "AssignIssue", issue_key="X-1", account_id="a-1")
+
+    assert answer == {"status": "ok", "assignee": "a-1"}
+    assert jira.calls == [ASSIGN, READ]
+    assert jira.sent("PUT") == [{"accountId": "a-1"}]
+    assert jira.requests[1].url.params["fields"] == "assignee"
 
 
-class TestUnassign:
-    def test_put_sends_null_account_id(self, mock_jira):
-        mock_jira.handler(_put_then_get(None))
-        unassign_issue(issue_key="MCPT-1")
-        put = next(r for r in mock_jira.requests if r.method == "PUT")
-        assert json.loads(put.content) == {"accountId": None}
+def test_another_user_than_the_one_asked_for_is_an_error(jira: Jira, agent: Agent) -> None:
+    _shows(jira, assignee={"accountId": "the-default"})
+    text = agent.refusal("jira_execute", "AssignIssue", issue_key="X-1", account_id="a-1")
+    assert "'a-1'" in text
+    assert "'the-default'" in text
 
-    def test_returns_ok(self, mock_jira):
-        mock_jira.handler(_put_then_get(None))
-        out = unassign_issue(issue_key="MCPT-1")
-        assert out["status"] == "ok"
 
-    def test_get_uses_assignee_only(self, mock_jira):
-        mock_jira.handler(_put_then_get(None))
-        unassign_issue(issue_key="MCPT-1")
-        get = next(r for r in mock_jira.requests if r.method == "GET")
-        assert get.url.params.get("fields") == "assignee"
+def test_unassigning_sends_null(jira: Jira, agent: Agent) -> None:
+    _shows(jira, assignee=None)
+    assert agent.call("jira_execute", "UnassignIssue", issue_key="X-1") == {"status": "ok"}
+    assert jira.calls == [ASSIGN, READ]
+    assert jira.sent("PUT") == [{"accountId": None}]
 
-    def test_silent_no_op_raises(self, mock_jira):
-        """If PUT silently kept the previous assignee, fail loudly."""
-        mock_jira.handler(_put_then_get({"accountId": "still-here"}))
-        with pytest.raises(ValueError) as exc:
-            unassign_issue(issue_key="MCPT-1")
-        assert "expected null" in str(exc.value)
+
+def test_a_user_who_is_still_there_is_an_error(jira: Jira, agent: Agent) -> None:
+    _shows(jira, assignee={"accountId": "still-here"})
+    text = agent.refusal("jira_execute", "UnassignIssue", issue_key="X-1")
+    assert "still-here" in text

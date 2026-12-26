@@ -1,206 +1,144 @@
-"""Wire-shape and negative-case tests for create_issue."""
-
-from __future__ import annotations
+"""CreateIssue: the fields on the wire, and what an agent learns if the check after it fails."""
 
 import json
+from typing import Any
 
-import httpx
+import httpx2
 import pytest
-from sandbox import create_test_issue
+from conftest import Agent, Answer, Jira, lost
 
-from jira_mcp.prepare import UncheckedIssueError
-from jira_mcp.server import _build_params_model, _coerce_call
-from jira_mcp.tools import create_issue
+CREATE = ("POST", "/rest/api/3/issue")
+CHECK = ("GET", "/rest/api/3/issue/X-6")
+NEW = {"project_key": "X", "issue_type": "Task", "summary": "s"}
+BASE = {"project": {"key": "X"}, "issuetype": {"name": "Task"}, "summary": "s"}
+
+
+def adf(text: str) -> dict[str, Any]:
+    content = [{"type": "text", "text": text}] if text else []
+    return {"version": 1, "type": "doc", "content": [{"type": "paragraph", "content": content}]}
 
 
 @pytest.fixture(autouse=True)
-def _disable_brief(monkeypatch):
-    """Brief enforcement off so tests focus on wire shape."""
-    monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "0")
+def saves(jira: Jira) -> None:
+    """Jira saves each issue as it was sent."""
+
+    def saved(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"key": "X-6", "fields": jira.sent("POST")[-1]["fields"]})
+
+    jira.on(*CREATE, lambda _: httpx2.Response(201, json={"id": "10006", "key": "X-6"}))
+    jira.on(*CHECK, saved)
 
 
-def _post_then_get(
-    post_response: dict,
-    extra_fields: dict | None = None,
-    drop_keys: set | None = None,
-):
-    """POST returns post_response. GET echoes the sent payload's fields,
-    optionally injecting extra_fields and dropping drop_keys (to simulate
-    silent drops)."""
-    sent_payload: dict = {}
-
-    def _h(req: httpx.Request) -> httpx.Response:
-        if req.method == "POST" and req.url.path.endswith("/issue"):
-            sent_payload.update(
-                (json.loads(req.content) or {}).get("fields", {})
-            )
-            return httpx.Response(201, json=post_response)
-        if req.method == "GET" and "/issue/" in req.url.path:
-            echoed = {k: v for k, v in sent_payload.items()
-                      if k not in (drop_keys or set())}
-            echoed.update(extra_fields or {})
-            return httpx.Response(200, json={
-                "id": post_response.get("id", "10001"),
-                "key": post_response.get("key", "MCPT-1"),
-                "fields": echoed,
-            })
-        return httpx.Response(500, json={"err": "unexpected"})
-
-    return _h
+FIELDS: list[tuple[dict[str, Any], dict[str, Any]]] = [
+    ({"description": "text"}, {"description": adf("text")}),
+    ({"description": ""}, {"description": adf("")}),
+    ({"environment": "prod"}, {"environment": adf("prod")}),
+    ({"environment": None}, {"environment": None}),
+    ({"priority": "High"}, {"priority": {"name": "High"}}),
+    ({"priority": None}, {"priority": None}),
+    ({"assignee": "a-1"}, {"assignee": {"accountId": "a-1"}}),
+    ({"assignee": None}, {"assignee": None}),
+    ({"reporter": "a-1"}, {"reporter": {"accountId": "a-1"}}),
+    ({"reporter": None}, {"reporter": None}),
+    ({"due_date": "2027-01-15"}, {"duedate": "2027-01-15"}),
+    ({"due_date": None}, {"duedate": None}),
+    ({"labels": ["a", "b"]}, {"labels": ["a", "b"]}),
+    ({"labels": []}, {"labels": []}),
+    ({"components": ["api"]}, {"components": [{"name": "api"}]}),
+    ({"components": []}, {"components": []}),
+    ({"fix_versions": ["1.0"]}, {"fixVersions": [{"name": "1.0"}]}),
+    ({"fix_versions": []}, {"fixVersions": []}),
+    ({"affects_versions": ["1.0"]}, {"versions": [{"name": "1.0"}]}),
+    ({"affects_versions": []}, {"versions": []}),
+    ({"custom_fields": {"customfield_1": None}}, {"customfield_1": None}),
+]
+"""Params that CreateIssue and UpdateIssue share, and what Jira gets."""
 
 
-class TestPositiveWireShapes:
-    def test_parent_key_to_parent_dot_key(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-3"}))
-        create_issue(
-            project_key="MCPT", issue_type="Task", summary="x",
-            parent_key="MCPT-2",
-        )
-        post = next(r for r in mock_jira.requests if r.method == "POST")
-        body = json.loads(post.content)
-        assert body["fields"]["parent"] == {"key": "MCPT-2"}
+@pytest.mark.parametrize(
+    ("params", "fields"),
+    [
+        *FIELDS,
+        ({}, {}),
+        ({"parent_key": "X-2"}, {"parent": {"key": "X-2"}}),
+        ({"custom_fields": {}}, {}),
+    ],
+)
+def test_the_fields_on_the_wire(
+    jira: Jira, agent: Agent, params: dict[str, Any], fields: dict[str, Any]
+) -> None:
+    created = agent.call("jira_write", "CreateIssue", **NEW, **params)
 
-    def test_custom_fields_flat_merge(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-4"}))
-        create_issue(
-            project_key="MCPT", issue_type="Task", summary="x",
-            custom_fields={"customfield_10014": "EPIC-1"},
-        )
-        post = next(r for r in mock_jira.requests if r.method == "POST")
-        body = json.loads(post.content)
-        assert body["fields"]["customfield_10014"] == "EPIC-1"
-        assert "custom_fields" not in body["fields"]
-
-    def test_fix_versions_wire_shape(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-5"}))
-        create_issue(
-            project_key="MCPT", issue_type="Task", summary="x",
-            fix_versions=["1.0"],
-        )
-        post = next(r for r in mock_jira.requests if r.method == "POST")
-        body = json.loads(post.content)
-        assert body["fields"]["fixVersions"] == [{"name": "1.0"}]
-        assert "fix_versions" not in body["fields"]
-
-    def test_null_due_date_is_sent_and_an_omitted_one_is_not(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-6"}))
-        create_issue(project_key="MCPT", issue_type="Task", summary="x", due_date=None)
-        create_issue(project_key="MCPT", issue_type="Task", summary="x")
-        cleared, omitted = (
-            json.loads(r.content)["fields"] for r in mock_jira.requests if r.method == "POST"
-        )
-        assert cleared["duedate"] is None
-        assert "duedate" not in omitted
+    assert created == {"id": "10006", "key": "X-6"}
+    assert jira.sent("POST") == [{"fields": BASE | fields}]
+    [read] = [request for request in jira.requests if request.method == "GET"]
+    assert read.url.params["fields"].split(",") == sorted({"summary", *fields})
 
 
-class TestNegativeCases:
-    def test_camelcase_parent_key_rejected_at_dispatch(self):
-        """Unknown wire-name via dispatch raises field-level Pydantic error."""
-        create_issue._params_model = _build_params_model(create_issue)
-        with pytest.raises(ValueError) as exc:
-            _coerce_call(create_issue, {
-                "project_key": "MCPT", "issue_type": "Task", "summary": "x",
-                "parentKey": "MCPT-2",
-            }, "CreateIssue")
-        assert "parentKey" in str(exc.value)
+@pytest.mark.parametrize(
+    ("custom_fields", "why"),
+    [
+        ({"summary": "B"}, "['summary']"),
+        ({"assignee": "a-1"}, "['assignee']"),
+        ({"parent": {"key": "X-1"}}, "['parent']"),
+        ({"duedate": "2027-01-15"}, "['duedate']"),
+    ],
+)
+def test_custom_fields_do_not_replace_a_param(
+    jira: Jira, agent: Agent, custom_fields: dict[str, Any], why: str
+) -> None:
+    text = agent.refusal("jira_write", "CreateIssue", **NEW, custom_fields=custom_fields)
 
-    def test_custom_fields_summary_collision(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-1"}))
-        with pytest.raises(ValueError) as exc:
-            create_issue(
-                project_key="MCPT", issue_type="Task", summary="A",
-                custom_fields={"summary": "B"},
-            )
-        msg = str(exc.value)
-        assert "summary" in msg
-        assert "collide" in msg
-
-    def test_custom_fields_assignee_shadow(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-1"}))
-        with pytest.raises(ValueError) as exc:
-            create_issue(
-                project_key="MCPT", issue_type="Task", summary="x",
-                custom_fields={"assignee": "abc"},
-            )
-        msg = str(exc.value)
-        assert "assignee" in msg
-        assert "dedicated" in msg
+    assert why in text
+    assert jira.requests == []
 
 
-def _lost_connection(_request):
-    raise httpx.ConnectError("connection lost")
+CREATED = "Issue X-6 was created, do not create it again"
 
 
-class TestVerifyAfterCreate:
-    @pytest.mark.parametrize(
-        ("answer", "reason"),
-        [
-            pytest.param(
-                lambda _request: httpx.Response(502, text="bad gateway"),
-                "/rest/api/3/issue/MCPT-6 -> 502: bad gateway", id="refused",
-            ),
-            pytest.param(_lost_connection, "ConnectError: connection lost", id="no-answer"),
-            pytest.param(
-                lambda _request: httpx.Response(200, json={"fields": {"labels": []}}),
-                "dropped 'summary'", id="field-dropped",
-            ),
-        ],
-    )
-    def test_created_issue_keeps_its_key_when_the_check_fails(
-        self, mock_jira, call_tool, answer, reason
-    ):
-        def jira(request):
-            if request.method == "POST":
-                return httpx.Response(201, json={"key": "MCPT-6"})
-            return httpx.Response(204) if request.method == "DELETE" else answer(request)
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (httpx2.Response(403, text="no permission"), f"API 403 GET {CHECK[1]}: no permission"),
+        (httpx2.Response(502, text="bad gateway"), f"API 502 GET {CHECK[1]}: bad gateway"),
+        (lost(httpx2.ReadError, "connection lost"), "ReadError: connection lost"),
+        ({"fields": {"labels": []}}, "'summary'"),
+    ],
+    ids=["refused", "gateway", "no-answer", "field-dropped"],
+)
+def test_a_created_issue_keeps_its_key_if_the_check_is_refused(
+    jira: Jira, agent: Agent, answer: Answer, reason: str
+) -> None:
+    jira.on(*CHECK, answer)
 
-        mock_jira.handler(jira)
-        issue = {"project_key": "MCPT", "issue_type": "Task", "summary": "x"}
+    text = agent.refusal("jira_write", "CreateIssue", **NEW)
 
-        result = call_tool("jira_write", operation="CreateIssue", params=issue)
-
-        assert result.is_error is True
-        text = result.content[0].text
-        assert "Issue MCPT-6 was created, do not create it again" in text
-        assert reason in text
-
-        finalizers: list = []
-        with pytest.raises(UncheckedIssueError):
-            create_test_issue(finalizers.append, **issue)
-        for finalizer in finalizers:
-            finalizer()
-        last = mock_jira.requests[-1]
-        assert (last.method, last.url.path) == ("DELETE", "/rest/api/3/issue/MCPT-6")
-
-    def test_silent_drop_raises(self, mock_jira):
-        mock_jira.handler(_post_then_get(
-            {"key": "MCPT-6"},
-            drop_keys={"duedate"},
-        ))
-        with pytest.raises(UncheckedIssueError) as exc:
-            create_issue(
-                project_key="MCPT", issue_type="Task", summary="x",
-                due_date="2026-12-01",
-            )
-        assert "duedate" in str(exc.value)
-
-    def test_fields_query_uses_csv_of_sent_keys(self, mock_jira):
-        mock_jira.handler(_post_then_get({"key": "MCPT-7"}))
-        create_issue(
-            project_key="MCPT", issue_type="Task", summary="x",
-            due_date="2026-12-01",
-        )
-        get_req = next(r for r in mock_jira.requests if r.method == "GET")
-        fields_q = sorted(get_req.url.params.get("fields", "").split(","))
-        assert fields_q == ["duedate", "summary"]
+    assert CREATED in text
+    assert reason in text
+    assert jira.calls == [CREATE, CHECK]
 
 
-class TestBriefEnforcement:
-    def test_brief_required_when_max_gt_zero(self, mock_jira, monkeypatch):
-        monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "100")
-        with pytest.raises(ValueError) as exc:
-            create_issue(
-                project_key="MCPT", issue_type="Task", summary="x",
-                description="no brief tag here",
-            )
-        assert "<brief>" in str(exc.value)
+def test_a_created_issue_keeps_its_key_if_the_check_breaks(jira: Jira, agent: Agent) -> None:
+    jira.on(*CHECK, httpx2.Response(200, text="{"))
+
+    text = agent.crash("jira_write", "CreateIssue", **NEW)
+
+    assert CREATED in text
+    assert "expected a JSON object" in text
+    assert jira.calls == [CREATE, CHECK]
+
+
+def test_another_due_date_than_the_one_asked_for_is_an_error(jira: Jira, agent: Agent) -> None:
+    jira.on(*CHECK, {"fields": {"summary": "s", "duedate": "2027-01-16"}})
+
+    text = agent.refusal("jira_write", "CreateIssue", **NEW, due_date="2027-01-15")
+
+    assert CREATED in text
+    assert "'2027-01-15'" in text
+    assert "'2027-01-16'" in text
+
+
+def test_the_schema_has_the_required_params(agent: Agent) -> None:
+    schema = agent.call("jira_write", "schema", op="CreateIssue")
+    assert set(schema["required"]) == {"project_key", "issue_type", "summary"}
+    assert "accountId" in json.dumps(schema["properties"]["assignee"])

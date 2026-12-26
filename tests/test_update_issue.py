@@ -1,109 +1,75 @@
-"""Tests for update_issue: resolution rejection + returnIssue=true path."""
+"""UpdateIssue: one PUT whose answer has the issue, so that ignored fields are noticed."""
 
-from __future__ import annotations
+from typing import Any
 
-import json
-
-import httpx
+import httpx2
 import pytest
+from conftest import Agent, Jira
+from test_create_issue import FIELDS
 
-from jira_mcp.client import APIError
-from jira_mcp.tools import update_issue
+ISSUE = "/rest/api/3/issue/X-1"
 
 
 @pytest.fixture(autouse=True)
-def _disable_brief(monkeypatch):
-    monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "0")
+def saves(jira: Jira) -> None:
+    """Jira saves what was sent."""
+
+    def saved(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"key": "X-1", "fields": jira.sent("PUT")[-1]["fields"]})
+
+    jira.on("PUT", ISSUE, saved)
 
 
-def _put_returns_issuebean(fields_returned: dict):
-    def _h(req: httpx.Request) -> httpx.Response:
-        if req.method == "PUT" and "/issue/" in req.url.path:
-            return httpx.Response(200, json={
-                "id": "10001",
-                "key": "MCPT-1",
-                "fields": fields_returned,
-            })
-        return httpx.Response(500, json={"err": "unexpected"})
+@pytest.mark.parametrize(
+    ("params", "fields"),
+    [
+        *FIELDS,
+        ({"summary": "new"}, {"summary": "new"}),
+        ({"description": None}, {"description": None}),
+    ],
+)
+def test_only_what_is_passed_changes_and_null_clears(
+    jira: Jira, agent: Agent, params: dict[str, Any], fields: dict[str, Any]
+) -> None:
+    updated = agent.call("jira_write", "UpdateIssue", issue_key="X-1", **params)
 
-    return _h
-
-
-class TestResolutionRejection:
-    def test_resolution_in_custom_fields_rejected(self, mock_jira):
-        with pytest.raises(ValueError) as exc:
-            update_issue(
-                issue_key="MCPT-1",
-                custom_fields={"resolution": {"name": "Done"}},
-            )
-        msg = str(exc.value)
-        assert "TransitionIssue" in msg or "transition_issue" in msg
-
-    def test_plain_fields_pass(self, mock_jira):
-        mock_jira.handler(_put_returns_issuebean({"summary": "new"}))
-        update_issue(issue_key="MCPT-1", summary="new")
+    assert updated == {"key": "X-1", "fields": fields}
+    [put] = jira.requests
+    assert put.url.params["returnIssue"] == "true"
+    assert jira.sent("PUT") == [{"fields": fields}]
 
 
-class TestDueDate:
-    @pytest.mark.parametrize("due_date", ["2026-12-01", None])
-    def test_agent_sets_and_clears_it(self, mock_jira, call_tool, due_date):
-        mock_jira.handler(_put_returns_issuebean({"duedate": due_date}))
-        result = call_tool(
-            "jira_write",
-            operation="UpdateIssue",
-            params={"issue_key": "MCPT-1", "due_date": due_date},
-        )
-        assert result.is_error is False
-        [put] = mock_jira.requests
-        assert json.loads(put.content) == {"fields": {"duedate": due_date}}
-
-    def test_ignored_clearing_is_an_error(self, mock_jira):
-        mock_jira.handler(_put_returns_issuebean({"summary": "x"}))
-        with pytest.raises(ValueError, match="dropped 'duedate'"):
-            update_issue(issue_key="MCPT-1", due_date=None)
-
-    @pytest.mark.parametrize("due_date", ["2026-12-01", None])
-    def test_previous_date_in_the_answer_is_an_error(self, mock_jira, call_tool, due_date):
-        mock_jira.handler(_put_returns_issuebean({"duedate": "2026-11-30"}))
-        result = call_tool(
-            "jira_write",
-            operation="UpdateIssue",
-            params={"issue_key": "MCPT-1", "due_date": due_date},
-        )
-        assert result.is_error is True
-        assert f"asked for {due_date!r}, the issue has '2026-11-30'" in result.content[0].text
+def test_without_changes_nothing_is_sent(jira: Jira, agent: Agent) -> None:
+    answer = agent.call("jira_write", "UpdateIssue", issue_key="X-1")
+    assert answer == {"status": "ok", "note": "no fields to update"}
+    assert jira.requests == []
 
 
-class TestReturnIssueTrue:
-    def test_uses_return_issue_query(self, mock_jira):
-        mock_jira.handler(_put_returns_issuebean({"summary": "new"}))
-        update_issue(issue_key="MCPT-1", summary="new")
-        put = next(r for r in mock_jira.requests if r.method == "PUT")
-        assert put.url.params.get("returnIssue") == "true"
+def test_a_resolution_is_refused_with_the_operation_that_sets_it(jira: Jira, agent: Agent) -> None:
+    fields = {"resolution": {"name": "Done"}}
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", custom_fields=fields)
+    assert "jira_execute.TransitionIssue" in text
+    assert jira.requests == []
 
-    def test_only_one_request(self, mock_jira):
-        """update_issue should NOT do a follow-up GET — PUT carries the issue."""
-        mock_jira.handler(_put_returns_issuebean({"summary": "new"}))
-        update_issue(issue_key="MCPT-1", summary="new")
-        assert len(mock_jira.requests) == 1
-        assert mock_jira.requests[0].method == "PUT"
 
-    def test_silent_drop_raises(self, mock_jira):
-        """Sent summary but response doesn't include it."""
-        mock_jira.handler(_put_returns_issuebean({"other": "x"}))
-        with pytest.raises(ValueError) as exc:
-            update_issue(issue_key="MCPT-1", summary="new")
-        assert "summary" in str(exc.value)
+@pytest.mark.parametrize("due_date", ["2027-01-15", None])
+def test_a_date_that_jira_has_not_taken_is_an_error(
+    jira: Jira, agent: Agent, due_date: str | None
+) -> None:
+    jira.on("PUT", ISSUE, {"fields": {"duedate": "2026-11-30"}})
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", due_date=due_date)
+    assert repr(due_date) in text
+    assert "'2026-11-30'" in text
 
-    def test_refused_value_raises(self, mock_jira):
-        reason = {"errors": {"priority": "The priority selected is invalid."}}
-        mock_jira.handler(lambda _request: httpx.Response(400, json=reason))
-        with pytest.raises(APIError) as exc:
-            update_issue(issue_key="MCPT-1", priority="No such")
-        assert exc.value.body == reason
 
-    def test_no_fields_to_update_skips_call(self, mock_jira):
-        out = update_issue(issue_key="MCPT-1")
-        assert out["status"] == "ok"
-        # No HTTP made.
-        assert mock_jira.requests == []
+def test_a_field_that_jira_has_dropped_is_an_error(jira: Jira, agent: Agent) -> None:
+    jira.on("PUT", ISSUE, {"fields": {"labels": []}})
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", due_date=None)
+    assert "'duedate'" in text
+
+
+def test_the_reason_of_jira_is_told_in_full(jira: Jira, agent: Agent) -> None:
+    reason = {"errorMessages": [], "errors": {"priority": "The priority selected is invalid."}}
+    jira.on("PUT", ISSUE, httpx2.Response(400, json=reason))
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", priority="No such")
+    assert text == f"API 400 PUT {ISSUE}: " + httpx2.Response(400, json=reason).text

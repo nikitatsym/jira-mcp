@@ -3,7 +3,7 @@
 Jira silently ignores query params and body fields it does not know, so a
 misspelled name is an invisible bug: the call still returns 200 and the filter
 simply never applies. Neither the type system nor the integration suite can see
-that class of typo, so this test reads every registered op in `jira_mcp.tools`
+that class of typo, so this test reads every operation of `server.operations`
 off its own AST and asserts each call's method, path, query-param names and
 top-level body-field names against Atlassian's published OpenAPI 3 documents.
 
@@ -49,9 +49,10 @@ from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
 import pytest
+from mcp_plinth import UNSET
 
 from jira_mcp import tools
-from jira_mcp.registry import UNSET
+from jira_mcp.tools import server
 
 # Ops whose call shape the extractor below cannot read. ONLY code shapes belong
 # here - never a name mismatch, which is the whole point of this test.
@@ -82,23 +83,30 @@ _SPEC_FILES = (
 # JiraClient method -> HTTP method.
 _CLIENT_VERBS = {
     "get": "GET",
-    "get_raw": "GET",
+    "get_list": "GET",
+    "stream": "GET",
     "post": "POST",
-    "post_multipart": "POST",
+    "post_object": "POST",
+    "upload": "POST",
     "put": "PUT",
+    "put_object": "PUT",
     "delete": "DELETE",
 }
 # Client attributes that are plain data: reading one makes no call.
 _CLIENT_DATA = frozenset({"brief_max"})
 # Client kwarg carrying a named body -> the media kind it lands in.
 _BODY_KWARGS = {"json": "json", "files": "form"}
-_NO_PAYLOAD_KWARGS = frozenset({"headers"})
+_NO_PAYLOAD_KWARGS: frozenset[str] = frozenset()
 
 # The client factory the extractor already models; its own source trips the
 # wire marker below. Everything else that reaches the marker inside a helper is
 # a wire call hiding from the check.
 _PLUMBING = frozenset({"get_client"})
-_WIRE_MARKER = re.compile(r"get_client\(|httpx\.")
+# Of httpx2 only the types of answers and errors are no way to make a request.
+_WIRE_MARKER = re.compile(r"get_client\(|httpx2\.(?!Response\b|\w*Error\b)")
+
+# The operations by the name of their function.
+OPERATIONS = {op.run.__name__: op.run for op in server.operations}
 
 # Statically unknown payload: an object the caller hands over whole.
 _OPAQUE: None = None
@@ -222,7 +230,7 @@ class _OpExtractor:
             return
         target = getattr(tools, name, None)
         # Registered ops another op drives are checked in their own right.
-        if not inspect.isfunction(target) or hasattr(target, "_mcp_group"):
+        if not inspect.isfunction(target) or name in OPERATIONS:
             return
         if _hits_wire(target):
             self._block(f"calls {name}(), which makes HTTP calls this extractor cannot read")
@@ -379,10 +387,7 @@ def _extract_ops() -> _Ops:
     analyzed: dict[str, list[_WireCall]] = {}
     unanalyzable: dict[str, str] = {}
     no_wire_call: list[str] = []
-    members = inspect.getmembers(
-        tools, lambda o: inspect.isfunction(o) and hasattr(o, "_mcp_group")
-    )
-    for name, fn in sorted(members):
+    for name, fn in sorted(OPERATIONS.items()):
         extractor = _OpExtractor(fn)
         calls = extractor.calls()
         if extractor.blocked:
@@ -805,8 +810,8 @@ def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
     only - body enums are rare and not modeled here."""
     findings: list[str] = []
     for op, calls in sorted(_extract_ops().analyzed.items()):
-        fn = getattr(tools, op)
-        hints = typing.get_type_hints(fn, include_extras=True, localns=vars(tools))
+        fn = OPERATIONS[op]
+        hints = typing.get_type_hints(fn, include_extras=True)
         wire_of = _arg_wire_names(fn)
         for call in calls:
             matches = spec.candidates(call.path, call.method)
@@ -840,8 +845,7 @@ def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
     """
     findings: list[str] = []
     for op, calls in sorted(_extract_ops().analyzed.items()):
-        fn = getattr(tools, op)
-        signature = inspect.signature(fn)
+        signature = inspect.signature(OPERATIONS[op])
         for call in calls:
             matches = spec.candidates(call.path, call.method)
             if _is_spec_gap(op, call) or len(matches) != 1:

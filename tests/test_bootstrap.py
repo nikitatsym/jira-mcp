@@ -1,52 +1,53 @@
 """scripts/bootstrap.py without a network: where the sandbox comes from, and every way to fail."""
 
-from __future__ import annotations
-
 import os
+from pathlib import Path
 
 import bootstrap
-import httpx
+import httpx2
 import pytest
+from conftest import EMAIL, TOKEN, URL, Answer, Jira, lost
+from mcp_plinth import APIError
 
-from jira_mcp.client import APIError
+from jira_mcp import JiraClient, Settings
 
 AUTH = ("GET", "/rest/api/3/myself")
 PROJECT = ("GET", "/rest/api/3/project/SBX")
 CREATE = ("POST", "/rest/api/3/issue")
 DELETE = ("DELETE", "/rest/api/3/issue/SBX-1")
 
-ANSWERS = {
-    AUTH: httpx.Response(200, json={"displayName": "Jane Doe"}),
-    PROJECT: httpx.Response(
-        200, json={"key": "SBX", "name": "Sandbox", "issueTypes": [{"name": "Task"}]}
-    ),
-    CREATE: httpx.Response(201, json={"key": "SBX-1"}),
-    DELETE: httpx.Response(204),
-}
-
 
 @pytest.fixture(autouse=True)
-def env_file(monkeypatch, tmp_path):
+def env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(bootstrap, "ENV_FILE", tmp_path / ".env")
     return tmp_path / ".env"
 
 
 @pytest.fixture
-def sandbox(mock_jira, monkeypatch):
-    """A Jira that allows everything, except what a test puts into the returned dict."""
+def sandbox(jira: Jira, monkeypatch: pytest.MonkeyPatch) -> Jira:
+    """A Jira that allows everything, except what a test tells it."""
     monkeypatch.setenv("JIRA_TEST_PROJECT", "SBX")
-    answers = dict(ANSWERS)
-    mock_jira.handler(lambda request: answers[request.method, request.url.path])
-    return answers
+    monkeypatch.setenv("JIRA_URL", URL)
+    monkeypatch.setenv("JIRA_EMAIL", EMAIL)
+    monkeypatch.setenv("JIRA_TOKEN", TOKEN)
+
+    def client(settings: Settings) -> JiraClient:
+        return JiraClient(settings=settings, transport=httpx2.MockTransport(jira.respond))
+
+    monkeypatch.setattr(bootstrap, "JiraClient", client)
+    jira.on(*AUTH, {"accountId": "a-1", "displayName": "Jane Doe"})
+    jira.on(*PROJECT, {"key": "SBX", "name": "Sandbox", "issueTypes": [{"name": "Task"}]})
+    jira.on(*CREATE, httpx2.Response(201, json={"key": "SBX-1"}))
+    jira.on(*DELETE, httpx2.Response(204))
+    return jira
 
 
 @pytest.fixture
-def working_jira(monkeypatch, env_file):
+def working_jira(monkeypatch: pytest.MonkeyPatch, env_file: Path) -> None:
     """An environment set up for a working Jira, and a file that describes the sandbox."""
     monkeypatch.setenv("JIRA_URL", "https://work.example")
     monkeypatch.setenv("JIRA_EMAIL", "work@example.com")
     monkeypatch.setenv("JIRA_TOKEN", "work")
-    monkeypatch.delenv("JIRA_TEST_PROJECT", raising=False)
     env_file.write_text(
         "# JIRA_EMAIL=commented@example.com\n"
         "\n"
@@ -57,7 +58,14 @@ def working_jira(monkeypatch, env_file):
     )
 
 
-def test_file_is_not_mixed_with_the_account_of_a_working_jira(working_jira):
+def _exit(capsys: pytest.CaptureFixture[str]) -> tuple[pytest.ExceptionInfo[SystemExit], str]:
+    with pytest.raises(SystemExit) as ended:
+        bootstrap.main()
+    return ended, capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("working_jira")
+def test_file_is_not_mixed_with_the_account_of_a_working_jira() -> None:
     assert bootstrap.sandbox_env() == {
         "JIRA_URL": "https://sandbox.example",
         "JIRA_EMAIL": "sandbox@example.com",
@@ -67,7 +75,10 @@ def test_file_is_not_mixed_with_the_account_of_a_working_jira(working_jira):
     assert os.environ["JIRA_URL"] == "https://work.example"
 
 
-def test_environment_that_names_a_test_project_is_taken_whole(working_jira, monkeypatch):
+@pytest.mark.usefixtures("working_jira")
+def test_environment_that_names_a_test_project_is_taken_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("JIRA_TEST_PROJECT", "CI")
     assert bootstrap.sandbox_env()["JIRA_URL"] == "https://work.example"
 
@@ -76,69 +87,103 @@ def test_environment_that_names_a_test_project_is_taken_whole(working_jira, monk
         bootstrap.sandbox_env()
 
 
-def test_missing_variables_are_named_before_any_request(mock_jira, monkeypatch, capsys):
+def test_missing_variables_are_named_before_any_request(
+    sandbox: Jira, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("JIRA_TEST_PROJECT", "")
     monkeypatch.setenv("JIRA_EMAIL", "")
 
-    with pytest.raises(SystemExit) as exc:
-        bootstrap.main()
+    ended, err = _exit(capsys)
 
-    assert exc.value.code == 1
-    assert "missing JIRA_EMAIL, JIRA_TEST_PROJECT in" in capsys.readouterr().err
-    assert mock_jira.requests == []
+    assert ended.value.code == 1
+    assert "missing JIRA_EMAIL, JIRA_TEST_PROJECT in" in err
+    assert sandbox.requests == []
 
 
 @pytest.mark.parametrize("types", [[], [{"name": "Story"}]])
-def test_project_without_tasks_is_refused_before_the_probe(sandbox, mock_jira, capsys, types):
-    sandbox[PROJECT] = httpx.Response(200, json={"key": "SBX", "name": "S", "issueTypes": types})
+def test_project_without_tasks_is_refused_before_the_probe(
+    sandbox: Jira, capsys: pytest.CaptureFixture[str], types: list[dict[str, str]]
+) -> None:
+    sandbox.on(*PROJECT, {"key": "SBX", "name": "S", "issueTypes": types})
 
-    with pytest.raises(SystemExit) as exc:
-        bootstrap.main()
+    ended, err = _exit(capsys)
 
-    assert exc.value.code == 3
-    assert "no issue type Task" in capsys.readouterr().err
-    assert {r.method for r in mock_jira.requests} == {"GET"}
+    assert ended.value.code == 3
+    assert "no issue type Task" in err
+    assert {method for method, _ in sandbox.calls} == {"GET"}
 
 
-def test_probe_is_created_and_deleted(sandbox, mock_jira, capsys):
+def test_probe_is_created_and_deleted(sandbox: Jira, capsys: pytest.CaptureFixture[str]) -> None:
+    bootstrap.main()
     bootstrap.main()
 
-    calls = [(r.method, r.url.path) for r in mock_jira.requests]
-    assert calls == [AUTH, PROJECT, CREATE, DELETE]
+    assert sandbox.calls == [AUTH, PROJECT, CREATE, DELETE] * 2
     assert "Jane Doe" not in capsys.readouterr().out
+    summaries = {body["fields"]["summary"] for body in sandbox.sent("POST")}
+    assert len(summaries) == 2, "a lost probe could not be told from that of another run"
 
 
+STEPS = [
+    (AUTH, 2, "auth check failed"),
+    (PROJECT, 3, "project 'SBX' not accessible"),
+    (CREATE, 4, "cannot create an issue"),
+    (DELETE, 4, "cannot delete SBX-1, delete it by hand"),
+]
+
+
+@pytest.mark.parametrize(("step", "code", "message"), STEPS)
 @pytest.mark.parametrize(
-    ("step", "code", "message"),
+    ("answer", "cause", "reason"),
     [
-        (AUTH, 2, "auth check failed"),
-        (PROJECT, 3, "project 'SBX' not accessible"),
-        (CREATE, 4, "cannot create an issue"),
-        (DELETE, 4, "cannot delete SBX-1, delete it by hand"),
+        (httpx2.Response(403, json={"errorMessages": ["not allowed"]}), APIError, "not allowed"),
+        (httpx2.Response(200, text="<html>"), APIError, "expected"),
+        (lost(httpx2.ConnectError, "refused"), httpx2.ConnectError, "ConnectError: refused"),
     ],
+    ids=["refused", "broken", "unreachable"],
 )
-def test_refused_step_has_its_exit_code_reason_and_cause(sandbox, capsys, step, code, message):
-    sandbox[step] = httpx.Response(403, json={"errorMessages": ["not allowed"]})
+def test_failed_step_has_its_exit_code_reason_and_cause(
+    sandbox: Jira,
+    capsys: pytest.CaptureFixture[str],
+    step: tuple[str, str],
+    code: int,
+    message: str,
+    answer: Answer,
+    cause: type[Exception],
+    reason: str,
+) -> None:
+    sandbox.on(*step, answer)
 
-    with pytest.raises(SystemExit) as exc:
-        bootstrap.main()
+    ended, err = _exit(capsys)
 
-    assert exc.value.code == code
-    assert isinstance(exc.value.__cause__, APIError)
-    err = capsys.readouterr().err
+    assert ended.value.code == code
+    assert isinstance(ended.value.__cause__, cause)
     assert message in err
-    assert "not allowed" in err
-    assert "mock-token" not in err
+    assert reason in err
+    assert TOKEN not in err
 
 
-def test_key_of_the_probe_is_known_when_the_connection_breaks(mock_jira, sandbox, capsys):
-    def broken_deletion(request):
-        if request.method == "DELETE":
-            raise httpx.ConnectError("connection lost")
+@pytest.mark.parametrize("url", ["https://jira.example:port", "jira.example"])
+def test_an_address_that_is_none_ends_the_auth_step(
+    sandbox: Jira, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    monkeypatch.setattr(bootstrap, "JiraClient", JiraClient)
+    monkeypatch.setenv("JIRA_URL", url)
 
-    mock_jira.handlers.insert(0, broken_deletion)
+    ended, err = _exit(capsys)
 
-    with pytest.raises(httpx.ConnectError):
+    assert ended.value.code == 2
+    assert "auth check failed" in err
+    assert TOKEN not in err
+
+
+def test_the_probe_can_be_found_if_the_connection_breaks(
+    sandbox: Jira, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sandbox.on(*DELETE, lost(httpx2.ReadError, "connection lost"))
+    with pytest.raises(SystemExit):
         bootstrap.main()
-
     assert "created SBX-1" in capsys.readouterr().out
+
+    sandbox.on(*CREATE, lost(httpx2.ReadError, "connection lost"))
+    _, err = _exit(capsys)
+    assert sandbox.sent("POST")[-1]["fields"]["summary"] in err

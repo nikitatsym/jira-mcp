@@ -1,68 +1,56 @@
 """The <brief> limit belongs to the instance that serves the call, not to the process."""
 
-from __future__ import annotations
-
-import httpx
+import httpx2
 import pytest
+from conftest import Jira, agent_of
 
-from jira_mcp.client import JiraClient
-from jira_mcp.config import Settings
-from jira_mcp.tools import client_var
-
-DESCRIPTION = "<brief>eight ch</brief>"
+ISSUE = "/rest/api/3/issue/X-1"
+EIGHT = "<brief>eight ch</brief>"
 
 writes = pytest.mark.parametrize(
     ("operation", "params"),
     [
         ("CreateIssue", {"project_key": "X", "issue_type": "Task", "summary": "s"}),
-        ("UpdateIssue", {"issue_key": "X-1"}),
+        ("UpdateIssue", {"issue_key": "X-1", "summary": "s"}),
     ],
 )
 
 
-def _accept(request: httpx.Request) -> httpx.Response:
-    if request.method == "POST":
-        return httpx.Response(201, json={"key": "X-1"})
-    return httpx.Response(200, json={"fields": {"summary": "s", "description": {}}})
-
-
-def _instance(name: str, brief_max: int) -> JiraClient:
-    return JiraClient(
-        settings=Settings(
-            jira_url=f"https://{name}.example",
-            jira_email="jane@example.com",
-            jira_token="t",
-            mcp_jira_brief_max=brief_max,
-        )
-    )
+@pytest.fixture
+def accepting(jira: Jira) -> Jira:
+    issue = {"key": "X-1", "fields": {"summary": "s", "description": {}}}
+    jira.on("POST", "/rest/api/3/issue", httpx2.Response(201, json={"key": "X-1"}))
+    jira.on("GET", ISSUE, issue)
+    jira.on("PUT", ISSUE, issue)
+    return jira
 
 
 @writes
 def test_each_instance_applies_its_own_limit(
-    mock_jira, call_tool, monkeypatch, operation, params
-):
-    monkeypatch.setenv("MCP_JIRA_BRIEF_MAX", "3")
-    mock_jira.handler(_accept)
+    accepting: Jira, operation: str, params: dict[str, str]
+) -> None:
+    strict = accepting.client(mcp_jira_brief_max=5)
+    lax = accepting.client(mcp_jira_brief_max=8, jira_url="https://lax.example")
+    with agent_of(strict) as one, agent_of(lax) as two:
+        text = one.refusal("jira_write", operation, **params, description=EIGHT)
+        assert "<brief> too long: 8 chars, max 5" in text
+        assert accepting.requests == []
 
-    def write(client: JiraClient | None):
-        token = client_var.set(client)
-        try:
-            return call_tool(
-                "jira_write",
-                operation=operation,
-                params={**params, "description": DESCRIPTION},
-            )
-        finally:
-            client_var.reset(token)
+        two.call("jira_write", operation, **params, description=EIGHT)
+        assert {request.url.host for request in accepting.requests} == {"lax.example"}
 
-    strict = write(_instance("strict", 5))
-    assert strict.is_error is True
-    assert "<brief> too long: 8 chars, max 5" in strict.content[0].text
-    assert mock_jira.requests == []
 
-    assert write(_instance("lax", 8)).is_error is False
-    assert {r.url.host for r in mock_jira.requests} == {"lax.example"}
+@writes
+@pytest.mark.parametrize("description", ["no tag", "", "<brief>not closed"])
+def test_a_description_without_a_brief_is_refused_unless_the_limit_is_0(
+    accepting: Jira, operation: str, params: dict[str, str], description: str
+) -> None:
+    with agent_of(accepting.client(mcp_jira_brief_max=7)) as agent:
+        text = agent.refusal("jira_write", operation, **params, description=description)
+        assert "<brief>" in text
+        agent.call("jira_write", operation, **params)
+    sent = accepting.sent("POST") + accepting.sent("PUT")
+    assert [body["fields"].keys() & {"description"} for body in sent] == [set()]
 
-    own = write(None)
-    assert own.is_error is True
-    assert "max 3" in own.content[0].text
+    with agent_of(accepting.client(mcp_jira_brief_max=0)) as agent:
+        agent.call("jira_write", operation, **params, description=description)

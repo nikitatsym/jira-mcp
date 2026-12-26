@@ -1,187 +1,167 @@
-"""Unit-test fixtures for jira-mcp."""
+"""A synthetic Jira, and an agent that calls the server through MCP."""
 
-from __future__ import annotations
+import json
+import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
-import asyncio
-from collections.abc import Callable
-from typing import Annotated, Any, Literal
-
-import httpx
+import httpx2
 import pytest
-from mcp.client import Client
-from mcp.types import CallToolResult
-from pydantic import Field
+from anyio.from_thread import BlockingPortal, start_blocking_portal
+from mcp.types import CallToolResult, TextContent
+from mcp_plinth import LocalFiles, use_files
+from mcp_plinth.files import current_files
+from mcp_plinth.testing import Session, connect
 
-from jira_mcp import config, server, tools
-from jira_mcp.client import JiraClient
-from jira_mcp.registry import UNSET, Group, op
-from jira_mcp.server import _build_params_model
+from jira_mcp import JiraClient, Settings
+from jira_mcp.tools import server
+
+# The environment may name a working Jira, and the place where a live server reports its crashes.
+# Only the integration tests look at what it was, for the sandbox.
+STARTED_WITH = dict(os.environ)
+_NOT_FOR_TESTS = {*Settings.model_fields, "jira_test_project", "sentry_dsn", "glitchtip_dsn"}
+for _name in [name for name in os.environ if name.lower() in _NOT_FOR_TESTS]:
+    del os.environ[_name]
+
+# How a server with --http treats files, until something else is chosen.
+NO_FILES = current_files()
+
+URL = "https://jira.example"
+EMAIL = "jane@example.com"
+TOKEN = "synthetic-token"
+
+Answer = Any
+"""JSON for status 200, a response, an exception, or a function that makes one of the request."""
 
 
-@pytest.fixture(autouse=True)
-def _fresh_settings(monkeypatch):
-    """Every test reads its own env: no settings or client left by another one."""
-    monkeypatch.setattr(config, "_settings", None)
-    monkeypatch.setattr(tools, "_client", None)
-
-
-def pytest_configure(config):
+def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
-        "markers",
-        "integration: end-to-end test requiring a live Jira tenant "
-        "(env JIRA_URL/JIRA_EMAIL/JIRA_TOKEN/JIRA_TEST_PROJECT)",
+        "markers", "integration: writes to the Jira Cloud sandbox, see README, Development"
     )
 
 
-# ── Synthetic test ops ──────────────────────────────────────────────────────
-#
-# These give server/help/schema something to chew on that does not change with
-# the real tools. They aren't registered with MCPServer: tests reach them
-# directly through helper fixtures.
+class Jira:
+    """Answers what a test tells it to, and keeps the requests."""
 
+    def __init__(self) -> None:
+        self.requests: list[httpx2.Request] = []
+        self._answers: dict[tuple[str, str], Answer] = {}
 
-_TEST_READ = Group("test_read", "Synthetic read group (test-only).")
-_TEST_WRITE = Group("test_write", "Synthetic write group (test-only).")
-_TEST_EXECUTE = Group("test_execute", "Synthetic execute group (test-only).")
+    def on(self, method: str, path: str, answer: Answer) -> None:
+        self._answers[method, path] = answer
 
-
-@op(_TEST_READ)
-def list_things(owner: str, repo: str):
-    """List things in a repository."""
-    return {"owner": owner, "repo": repo}
-
-
-@op(_TEST_READ)
-def get_thing(thing_id: int):
-    """Get a single thing by id."""
-    return {"id": thing_id}
-
-
-@op(_TEST_WRITE)
-def create_thing(
-    owner: str,
-    name: str,
-    body: Annotated[
-        str | None,
-        Field(description="Free-text body. Must contain <brief>summary</brief>."),
-    ] = None,
-    priority: Literal["low", "medium", "high"] = "medium",
-    archived: bool = False,
-):
-    """Create a thing in the given owner's scope.
-
-    Body must contain a <brief>summary</brief> tag for downstream slimming.
-    """
-    return {"owner": owner, "name": name, "body": body, "priority": priority,
-            "archived": archived}
-
-
-@op(_TEST_WRITE)
-def update_thing(
-    thing_id: int,
-    name: str = UNSET,
-    body: str | None = UNSET,
-    archived: bool = UNSET,
-):
-    """Update an existing thing — every field is optional."""
-    return {"id": thing_id, "name": name, "body": body, "archived": archived}
-
-
-@op(_TEST_EXECUTE)
-def transition_thing(thing_id: int, transition_id: str):
-    """Trigger a state transition on a thing."""
-    return {"id": thing_id, "transition_id": transition_id}
-
-
-SYNTHETIC_OPS: dict[str, dict[str, Any]] = {
-    "test_read": {
-        "ListThings": list_things,
-        "GetThing": get_thing,
-    },
-    "test_write": {
-        "CreateThing": create_thing,
-        "UpdateThing": update_thing,
-    },
-    "test_execute": {
-        "TransitionThing": transition_thing,
-    },
-}
-
-
-@pytest.fixture
-def install_ops(monkeypatch):
-    """Put `{group: {OpName: fn}}` in place of the real registry until the test ends."""
-
-    def install(groups: dict[str, dict[str, Any]]) -> None:
-        for ops in groups.values():
-            for fn in ops.values():
-                fn._params_model = _build_params_model(fn)
-        monkeypatch.setattr(server, "_group_ops", groups)
-        monkeypatch.setattr(
-            server, "_all_grouped", {name: group for group, ops in groups.items() for name in ops}
+    def client(self, **settings: Any) -> JiraClient:
+        connection = {"jira_url": URL, "jira_email": EMAIL, "jira_token": TOKEN}
+        return JiraClient(
+            settings=Settings(**{**connection, **settings}),
+            transport=httpx2.MockTransport(self.respond),
         )
 
-    return install
-
-
-@pytest.fixture
-def synthetic_ops(install_ops):
-    install_ops(SYNTHETIC_OPS)
-
-
-@pytest.fixture
-def call_tool():
-    """Call a registered tool the way an agent does: through an MCP client session."""
-
-    async def call(tool: str, arguments: dict[str, Any]) -> CallToolResult:
-        async with Client(server.mcp) as client:
-            return await client.call_tool(tool, arguments)
-
-    return lambda tool, **arguments: asyncio.run(call(tool, arguments))
-
-
-# ── HTTP MockTransport ──────────────────────────────────────────────────────
-
-
-class MockJira:
-    """Record requests and return scripted responses."""
-
-    def __init__(self):
-        self.requests: list[httpx.Request] = []
-        self.handlers: list[Callable[[httpx.Request], httpx.Response]] = []
-
-    def handler(self, fn: Callable[[httpx.Request], httpx.Response]) -> MockJira:
-        self.handlers.append(fn)
-        return self
-
-    def respond(self, request: httpx.Request) -> httpx.Response:
+    def respond(self, request: httpx2.Request) -> httpx2.Response:
+        request.read()
         self.requests.append(request)
-        for h in self.handlers:
-            r = h(request)
-            if r is not None:
-                return r
-        return httpx.Response(500, json={"err": "no handler matched"})
+        key = (request.method, request.url.path)
+        assert key in self._answers, f"the test expects no {request.method} {request.url.path}"
+        answer = self._answers[key]
+        if callable(answer):
+            answer = answer(request)
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, httpx2.Response):
+            return answer
+        return httpx2.Response(200, json=answer)
+
+    @property
+    def calls(self) -> list[tuple[str, str]]:
+        return [(request.method, request.url.path) for request in self.requests]
+
+    def sent(self, method: str) -> list[Any]:
+        """The JSON of the requests with this method."""
+        return [json.loads(r.content) for r in self.requests if r.method == method]
+
+
+class Agent:
+    """Calls operations through an MCP session, as an agent does."""
+
+    def __init__(self, portal: BlockingPortal, session: Session) -> None:
+        self._portal = portal
+        self._client = session.client
+
+    def tool(self, name: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
+        """The answer as it is, a failed one too."""
+        return self._portal.call(self._client.call_tool, name, arguments or {})
+
+    def tools(self) -> dict[str, Any]:
+        return {tool.name: tool for tool in self._portal.call(self._client.list_tools).tools}
+
+    def text(self, group: str, operation: str, params: dict[str, Any] | None = None) -> str:
+        result = self.tool(group, {"operation": operation, "params": params or {}})
+        assert not result.is_error, text_of(result)
+        return text_of(result)
+
+    def call(self, group: str, operation: str, /, **params: Any) -> Any:
+        """The parsed answer of an operation that succeeds."""
+        return json.loads(self.text(group, operation, params))
+
+    def refusal(self, group: str, operation: str, /, **params: Any) -> str:
+        """The message of an operation that is refused."""
+        text = self._failure(group, operation, params)
+        assert not text.startswith("Traceback "), text
+        return text
+
+    def crash(self, group: str, operation: str, /, **params: Any) -> str:
+        """The traceback of an operation that breaks."""
+        text = self._failure(group, operation, params)
+        assert text.startswith("Traceback "), text
+        return text
+
+    def _failure(self, group: str, operation: str, params: dict[str, Any]) -> str:
+        result = self.tool(group, {"operation": operation, "params": params})
+        assert result.is_error, text_of(result)
+        return text_of(result)
+
+
+def text_of(result: CallToolResult) -> str:
+    [block] = result.content
+    assert isinstance(block, TextContent)
+    return block.text
+
+
+@contextmanager
+def agent_of(client: JiraClient | None) -> Iterator[Agent]:
+    """An agent whose session lives in a background event loop, so that tests stay synchronous."""
+    with (
+        start_blocking_portal() as portal,
+        portal.wrap_async_context_manager(connect(server, client)) as session,
+    ):
+        yield Agent(portal, session)
 
 
 @pytest.fixture
-def mock_jira(monkeypatch):
-    """Wire every JiraClient made in the test to a MockTransport."""
-    mock = MockJira()
-    transport = httpx.MockTransport(mock.respond)
+def jira() -> Jira:
+    return Jira()
 
-    real_init = JiraClient.__init__
 
-    def _mocked_init(self, *args, **kwargs):
-        real_init(self, *args, **kwargs)
-        self._http = httpx.Client(
-            base_url=self._http.base_url,
-            headers=self._http.headers,
-            transport=transport,
-        )
+@pytest.fixture
+def agent(jira: Jira) -> Iterator[Agent]:
+    """An agent of the synthetic Jira, whose descriptions need no <brief>."""
+    with agent_of(jira.client(mcp_jira_brief_max=0)) as calls:
+        yield calls
 
-    monkeypatch.setattr(JiraClient, "__init__", _mocked_init)
-    # Force env so client construction doesn't fail.
-    monkeypatch.setenv("JIRA_URL", "https://mock.atlassian.net")
-    monkeypatch.setenv("JIRA_EMAIL", "test@example.com")
-    monkeypatch.setenv("JIRA_TOKEN", "mock-token")
-    return mock
+
+@pytest.fixture(autouse=True)
+def answered_files(tmp_path: Path) -> Iterator[Path]:
+    """Files as over stdio, with the answers in this directory; the mode is for the whole process."""
+    before = current_files()
+    directory = tmp_path / "answered"
+    directory.mkdir()
+    use_files(LocalFiles(directory))
+    yield directory
+    use_files(before)
+
+
+def lost(error: type[httpx2.TransportError], text: str) -> Callable[[httpx2.Request], Exception]:
+    """An answer that does not come."""
+    return lambda request: error(text, request=request)

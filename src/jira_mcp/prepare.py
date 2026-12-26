@@ -1,11 +1,9 @@
 """Shared helpers for tools.py: payload assembly, ADF, verify-writes."""
 
-from __future__ import annotations
-
 import re
 from typing import Any
 
-from .registry import UNSET
+from mcp_plinth import UNSET, ToolError
 
 _BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
 
@@ -26,26 +24,20 @@ def validate_brief(text: str | None, brief_max: int) -> None:
     if brief_max == 0:
         return
     if not text or not _BRIEF_RE.search(text):
-        raise ValueError(
+        raise ToolError(
             "description must contain a <brief>one-line summary</brief> tag. "
             "Add it at the top of the description text, or set "
             "MCP_JIRA_BRIEF_MAX=0 to disable this requirement."
         )
     brief = _extract_brief(text)
     if brief and len(brief) > brief_max:
-        raise ValueError(
+        raise ToolError(
             f"<brief> too long: {len(brief)} chars, max {brief_max}. "
             "Keep it to a concise one-liner."
         )
 
 
 # ── Payload assembly ────────────────────────────────────────────────────────
-
-
-def ok(data):
-    if data is None:
-        return {"status": "ok"}
-    return data
 
 
 def build_payload(
@@ -144,20 +136,20 @@ def prepare_issue_fields(sent: dict) -> dict:
     cf = sent.get("custom_fields")
     if cf:
         if not isinstance(cf, dict):
-            raise ValueError(
+            raise ToolError(
                 f"custom_fields must be a dict of {{wire_key: value}}, "
                 f"got {type(cf).__name__}."
             )
         collisions = set(cf) & set(mapped)
         if collisions:
-            raise ValueError(
+            raise ToolError(
                 f"custom_fields keys collide with explicit params: "
                 f"{sorted(collisions)}. Pass the value via the named param "
                 "(e.g. summary=, due_date=) instead of in custom_fields."
             )
         shadow = set(cf) & _RESHAPED_WIRE_NAMES
         if shadow:
-            raise ValueError(
+            raise ToolError(
                 f"custom_fields contains keys that have dedicated params: "
                 f"{sorted(shadow)}. Use the named param instead (e.g. "
                 "parent_key= for parent, assignee= for assignee)."
@@ -168,17 +160,6 @@ def prepare_issue_fields(sent: dict) -> dict:
 
 
 # ── Verify-writes ───────────────────────────────────────────────────────────
-
-
-class UncheckedIssueError(Exception):
-    """An issue was created, but the check after it failed. Without the key a caller creates it again."""
-
-    def __init__(self, key: str, cause: Exception):
-        self.key = key
-        super().__init__(
-            f"Issue {key} was created, do not create it again. "
-            f"The check after it failed: {type(cause).__name__}: {cause}"
-        )
 
 
 def verify_response(
@@ -197,7 +178,7 @@ def verify_response(
     if not sent_fields:
         return
     if not received_issue or not isinstance(received_issue, dict):
-        raise ValueError(
+        raise ToolError(
             "Verify-writes: write succeeded but the response was empty or "
             "non-dict. Likely cause: the follow-up GET / returnIssue path "
             "is wired wrong. The write may or may not have applied — "
@@ -206,7 +187,7 @@ def verify_response(
     fields = received_issue.get("fields")
     if not isinstance(fields, dict) or not fields:
         keys = sorted(received_issue.keys()) if received_issue else []
-        raise ValueError(
+        raise ToolError(
             f"Verify-writes: write succeeded but response did not include "
             f"'fields' (got top-level keys: {keys}). Likely causes: PUT "
             "was issued without ?returnIssue=true, the follow-up GET hit "
@@ -219,7 +200,7 @@ def verify_response(
         if key in skip_set:
             continue
         if key not in fields:
-            raise ValueError(
+            raise ToolError(
                 f"API silently dropped {key!r}. Resource was "
                 "created/updated but the field was ignored. Common "
                 "causes: field not on the screen scheme, permission "
@@ -228,7 +209,7 @@ def verify_response(
             )
         # Jira returns a date as it was sent; the other values it may reshape.
         if key == "duedate" and fields[key] != sent:
-            raise ValueError(
+            raise ToolError(
                 f"Jira did not take the due date: asked for {sent!r}, "
                 f"the issue has {fields[key]!r}."
             )
@@ -240,7 +221,7 @@ def check_visibility(visibility: Any) -> None:
         return
     named = visibility.get("value") or visibility.get("identifier")
     if visibility.get("type") not in ("role", "group") or not named:
-        raise ValueError(
+        raise ToolError(
             "visibility must be {'type': 'role' or 'group', 'value': '<name>'}; "
             f"got {visibility!r}. Nothing was sent."
         )
@@ -249,7 +230,7 @@ def check_visibility(visibility: Any) -> None:
 def verify_restricted(kind: str, issue_key: str, received: dict | None, visibility: Any) -> None:
     """Raise unless `received` is the saved comment or worklog, restricted as asked."""
     if not received or not isinstance(received, dict):
-        raise ValueError(
+        raise ToolError(
             f"Verify-writes: the answer is empty, so the {kind} on {issue_key} may "
             "or may not have been saved: read the issue before you try again."
         )
@@ -260,7 +241,7 @@ def verify_restricted(kind: str, issue_key: str, received: dict | None, visibili
     if not isinstance(got, dict) or any(
         str(got.get(k)).casefold() != str(v).casefold() for k, v in asked.items()
     ):
-        raise ValueError(
+        raise ToolError(
             f"The {kind} on {issue_key} was saved with id {received.get('id')}, but Jira "
             f"did not confirm its restriction: asked for {asked}, got {got!r}. Others may "
             "be able to read it: restrict it again or delete it, do not add it again."

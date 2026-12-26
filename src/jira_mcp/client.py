@@ -1,133 +1,130 @@
-from __future__ import annotations
-
-import base64
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from typing import Any
 
-import httpx
+import httpx2
+from mcp_plinth import APIError, ToolError
 
-from .config import Settings, get_settings
+from .config import Settings
 
 _log = logging.getLogger("jira_mcp.client")
 
-
-class APIError(Exception):
-    def __init__(self, status: int, method: str, path: str, body):
-        self.status = status
-        self.method = method
-        self.path = path
-        self.body = body
-        super().__init__(f"{method} {path} -> {status}: {body}")
-
-
-def _check_error(r: httpx.Response) -> None:
-    if r.status_code < 400:
-        return
-    # r.json() decodes bytes, so a non-UTF-8 body raises UnicodeDecodeError,
-    # not JSONDecodeError. ValueError covers both.
-    try:
-        body = r.json()
-    except ValueError:
-        # no-report: parse fallback for a non-JSON error body; the HTTP error raises below
-        body = r.text
-    raise APIError(r.status_code, r.request.method, str(r.url), body)
+# Jira stores a file before it answers; a gateway drops a call after 10 minutes.
+_FILE_TIMEOUT = httpx2.Timeout(30.0, read=540.0)
 
 
 class JiraClient:
-    def __init__(
-        self,
-        base_url: str | None = None,
-        email: str | None = None,
-        token: str | None = None,
-        *,
-        settings: Settings | None = None,
-    ):
-        s = settings or get_settings()
-        self._base = (base_url or s.jira_url).rstrip("/")
-        self._email = email or s.jira_email
-        self._token = token or s.jira_token
-        self.brief_max = s.mcp_jira_brief_max
-        creds = base64.b64encode(f"{self._email}:{self._token}".encode()).decode()
-        # No default Content-Type — httpx sets it per request based on json=/files=/data=.
-        # A default 'application/json' would force multipart upload to fail with 415.
-        self._http = httpx.Client(
-            base_url=self._base,
-            headers={"Authorization": f"Basic {creds}"},
+    def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None) -> None:
+        self.brief_max = settings.mcp_jira_brief_max
+        connection = ("jira_url", "jira_email", "jira_token")
+        self._missing = [name.upper() for name in connection if not getattr(settings, name)]
+        self._http = httpx2.Client(
+            base_url=settings.jira_url.rstrip("/"),
+            auth=(settings.jira_email, settings.jira_token),
             timeout=30.0,
+            transport=transport,
         )
 
-    def check(self) -> dict:
-        """Verify the credential at startup; returns what the version tool reports."""
-        if not self._base or not self._email or not self._token:
-            raise ValueError("JIRA_URL, JIRA_EMAIL and JIRA_TOKEN must be set")
-        me = self.get("/rest/api/3/myself")
+    def check(self) -> dict[str, Any]:
+        """Verify the credential; returns what `jira_version` reports as `service`."""
+        if self._missing:
+            raise ValueError(f"not set: {', '.join(self._missing)}")
+        path = "/rest/api/3/myself"
+        me = self.get(path)
+        if not isinstance(account := me.get("accountId"), str) or not account:
+            raise APIError(200, "GET", path, "the answer names no user, it has no accountId")
+        # A host shows this to whoever opens its start page, so no more of the user than the name.
         return {"status": "ok", "user": me.get("displayName")}
 
-    def _handle(self, r: httpx.Response, *, started: float | None = None):
-        if started is not None:
-            duration_ms = int((time.perf_counter() - started) * 1000)
-            status = r.status_code
-            if status >= 500:
-                level = logging.ERROR
-            elif status >= 400:
-                level = logging.WARNING
-            else:
-                level = logging.INFO
-            _log.log(
-                level, "%s %s %d %dms",
-                r.request.method, r.request.url.path, status, duration_ms,
-            )
-        _check_error(r)
-        if r.status_code == 204 or not r.content:
-            return None
-        return r.json()
+    def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _parsed(dict, self._send("GET", path, params=params))
 
-    def get(self, path: str, **kwargs):
-        started = time.perf_counter()
-        return self._handle(self._http.get(path, **kwargs), started=started)
+    def get_list(self, path: str, *, params: dict[str, Any] | None = None) -> list[Any]:
+        return _parsed(list, self._send("GET", path, params=params))
 
-    def post(self, path: str, **kwargs):
-        started = time.perf_counter()
-        return self._handle(self._http.post(path, **kwargs), started=started)
+    @contextmanager
+    def stream(self, path: str, *, params: dict[str, Any]) -> Iterator[httpx2.Response]:
+        """A response whose body is still to be read."""
+        response = self._send("GET", path, stream=True, params=params, timeout=_FILE_TIMEOUT)
+        with closing(response):
+            yield response
 
-    def put(self, path: str, **kwargs):
-        started = time.perf_counter()
-        return self._handle(self._http.put(path, **kwargs), started=started)
+    def post(self, path: str, *, json: Any) -> Any:
+        """For a request that Jira answers without a body; then the result is None."""
+        return _parsed_if_any(self._send("POST", path, json=json))
 
-    def delete(self, path: str, **kwargs):
-        started = time.perf_counter()
-        return self._handle(
-            self._http.request("DELETE", path, **kwargs), started=started,
-        )
+    def post_object(self, path: str, *, json: Any) -> dict[str, Any]:
+        return _parsed(dict, self._send("POST", path, json=json))
 
-    def post_multipart(self, path: str, **kwargs):
-        """POST with multipart form data (no JSON content-type)."""
+    def upload(self, path: str, *, files: dict[str, Any]) -> list[Any]:
+        # Jira blocks an upload without this header.
         headers = {"X-Atlassian-Token": "no-check"}
-        started = time.perf_counter()
-        return self._handle(
-            self._http.post(path, headers=headers, **kwargs), started=started,
-        )
+        response = self._send("POST", path, files=files, headers=headers, timeout=_FILE_TIMEOUT)
+        return _parsed(list, response)
 
-    def get_raw(self, path: str, **kwargs) -> httpx.Response:
-        """GET returning raw response (for binary downloads).
+    def put(self, path: str, *, json: Any) -> Any:
+        """As `post`."""
+        return _parsed_if_any(self._send("PUT", path, json=json))
 
-        Jira redirects attachment downloads to CDN. We follow the
-        redirect manually without auth headers (CDN rejects them).
-        """
+    def put_object(
+        self, path: str, *, json: Any, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return _parsed(dict, self._send("PUT", path, json=json, params=params))
+
+    def delete(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+        """As `post`."""
+        return _parsed_if_any(self._send("DELETE", path, params=params))
+
+    def _send(
+        self, method: str, path: str, *, stream: bool = False, **request: Any
+    ) -> httpx2.Response:
+        """The response if Jira has carried the request out, else an error with all that it says."""
         started = time.perf_counter()
-        r = self._http.get(path, follow_redirects=False, **kwargs)
+        try:
+            built = self._http.build_request(method, path, **request)
+        except httpx2.InvalidURL as exc:
+            # The address of Jira was parsed before, so the fault is in what the caller has passed.
+            raise ToolError(f"Nothing was sent, the params do not make a URL: {exc}") from exc
+        response = self._http.send(built, stream=stream)
         duration_ms = int((time.perf_counter() - started) * 1000)
-        status = r.status_code
-        level = (
-            logging.ERROR if status >= 500
-            else logging.WARNING if status >= 400
-            else logging.INFO
-        )
-        _log.log(level, "GET %s %d %dms", r.request.url.path, status, duration_ms)
-        _check_error(r)
-        if r.is_redirect:
-            redirect_url = r.headers.get("location")
-            if redirect_url:
-                r = httpx.get(redirect_url, timeout=60.0)
-                _check_error(r)
-        return r
+        status = response.status_code
+        if status >= 500:
+            level = logging.ERROR
+        elif status >= 300:
+            level = logging.WARNING
+        else:
+            level = logging.INFO
+        _log.log(level, "%s %s %d %dms", method, built.url.path, status, duration_ms)
+        if response.is_success:
+            return response
+        with closing(response):
+            response.read()
+            raise APIError(status, method, built.url.path, response.text)
+
+
+_WANTED: dict[type[Any], str] = {dict: "a JSON object", list: "a JSON array", object: "JSON"}
+
+
+def _parsed_if_any(response: httpx2.Response) -> Any:
+    return _parsed(object, response) if response.content else None
+
+
+def _parsed[T](kind: type[T], response: httpx2.Response) -> T:
+    """The JSON of a success; anything but `kind` breaks the contract of Jira."""
+    request = response.request
+
+    def broken(got: str) -> APIError:
+        text = f"expected {_WANTED[kind]}, got {got}"
+        return APIError(response.status_code, request.method, request.url.path, text)
+
+    if not response.content:
+        raise broken("an empty answer")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise broken(f"{response.headers.get('content-type')}: {exc}") from exc
+    if not isinstance(data, kind):
+        raise broken(type(data).__name__)
+    return data

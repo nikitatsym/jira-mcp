@@ -7,32 +7,41 @@ project - Jira Cloud project creation needs admin rights and a tenant-specific
 templateKey. What else the tests need from it: README, Development.
 """
 
-from __future__ import annotations
-
 import os
 import sys
+import uuid
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
-from jira_mcp.client import APIError, JiraClient
-from jira_mcp.config import Settings
+import httpx2
+from mcp_plinth import APIError, ToolError, error_text
+
+from jira_mcp import JiraClient, Settings
 
 ENV_FILE = Path(__file__).resolve().parents[1] / "tests" / ".env"
 REQUIRED = ("JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_TEST_PROJECT")
 
 
-def sandbox_env() -> dict[str, str]:
-    """The REQUIRED variables: from the process env if it names a test project, else from tests/.env.
+def sandbox_env(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The REQUIRED variables: from `environ` if it names a test project, else from tests/.env.
 
     Never from both: that could pair the account of a working Jira with the test project.
     """
-    if "JIRA_TEST_PROJECT" in os.environ:
-        source, values = "the environment", dict(os.environ)
+    if "JIRA_TEST_PROJECT" in environ:
+        source, values = "the environment", environ
     else:
         source, values = str(ENV_FILE), _read_env_file()
     missing = [key for key in REQUIRED if not values.get(key)]
     if missing:
         raise RuntimeError(f"missing {', '.join(missing)} in {source}")
     return {key: values[key] for key in REQUIRED}
+
+
+def sandbox_settings(env: Mapping[str, str]) -> Settings:
+    return Settings(
+        jira_url=env["JIRA_URL"], jira_email=env["JIRA_EMAIL"], jira_token=env["JIRA_TOKEN"]
+    )
 
 
 def _read_env_file() -> dict[str, str]:
@@ -45,6 +54,18 @@ def _read_env_file() -> dict[str, str]:
     return values
 
 
+@contextmanager
+def _step(code: int, failure: str, advice: str = "") -> Iterator[None]:
+    """End the script with `code` if Jira refuses this step, breaks it or does not answer."""
+    try:
+        yield
+    except (ToolError, APIError, httpx2.HTTPError, httpx2.InvalidURL, ValueError) as exc:
+        print(f"ERROR: {failure}: {error_text(exc)}", file=sys.stderr)
+        if advice:
+            print(f"  {advice}", file=sys.stderr)
+        raise SystemExit(code) from exc
+
+
 def main() -> None:
     try:
         env = sandbox_env()
@@ -52,51 +73,31 @@ def main() -> None:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     project_key = env["JIRA_TEST_PROJECT"]
-    client = JiraClient(
-        settings=Settings(
-            jira_url=env["JIRA_URL"], jira_email=env["JIRA_EMAIL"], jira_token=env["JIRA_TOKEN"]
-        )
-    )
 
-    try:
+    with _step(2, "auth check failed"):
+        client = JiraClient(settings=sandbox_settings(env))
         client.check()
-    except APIError as exc:
-        print(f"ERROR: auth check failed: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
     print(f"auth ok: {env['JIRA_URL']}")
 
-    try:
+    by_hand = "Create it manually in the Jira UI (any Kanban template), then re-run."
+    with _step(3, f"project '{project_key}' not accessible", by_hand):
         project = client.get(f"/rest/api/3/project/{project_key}")
-    except APIError as exc:
-        print(f"ERROR: project '{project_key}' not accessible: {exc}", file=sys.stderr)
-        print(
-            "  Create it manually in the Jira UI (any Kanban template), then re-run.",
-            file=sys.stderr,
-        )
-        raise SystemExit(3) from exc
     issue_types = [t["name"] for t in project.get("issueTypes", [])]
     if "Task" not in issue_types:
         print(f"ERROR: project '{project_key}' has no issue type Task", file=sys.stderr)
         raise SystemExit(3)
     print(f"project ok: {project['key']} - {project['name']} (types: {issue_types})")
 
-    fields = {
-        "project": {"key": project_key},
-        "issuetype": {"name": "Task"},
-        "summary": "bootstrap probe (auto-deleted)",
-    }
-    try:
-        probe = client.post("/rest/api/3/issue", json={"fields": fields})["key"]
-    except APIError as exc:
-        print(f"ERROR: cannot create an issue: {exc}", file=sys.stderr)
-        raise SystemExit(4) from exc
+    # If the answer is lost, only this summary tells the probe from the issues of others.
+    summary = f"bootstrap probe {uuid.uuid4()} (auto-deleted)"
+    fields = {"project": {"key": project_key}, "issuetype": {"name": "Task"}, "summary": summary}
+    unknown = f"If the project has an issue {summary!r} now, delete it by hand."
+    with _step(4, "cannot create an issue", unknown):
+        probe = client.post_object("/rest/api/3/issue", json={"fields": fields})["key"]
     # Before the deletion, so that the key is known however the deletion fails.
     print(f"created {probe}")
-    try:
+    with _step(4, f"cannot delete {probe}, delete it by hand"):
         client.delete(f"/rest/api/3/issue/{probe}")
-    except APIError as exc:
-        print(f"ERROR: cannot delete {probe}, delete it by hand: {exc}", file=sys.stderr)
-        raise SystemExit(4) from exc
     print(f"deleted {probe}")
 
     print("\nthe project takes issues; to run the integration tests:")

@@ -1,162 +1,158 @@
-"""End-to-end integration tests against a live Jira Cloud tenant.
+"""End-to-end integration tests against the Jira Cloud sandbox, through MCP.
 
 They create, change and delete issues in JIRA_TEST_PROJECT. Run them via
 `npm run test:integration` or `uv run pytest tests/ -m integration`; without
 the sandbox variables they fail before the first request.
 """
 
-from __future__ import annotations
-
-import time
+import hashlib
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
 
 import bootstrap
 import pytest
-from sandbox import create_test_issue
-
-from jira_mcp.tools import (
-    add_comment,
-    assign_issue,
-    create_issue_link,
-    delete_attachment,
-    delete_issue_link,
-    download_attachment,
-    get_issue,
-    get_issue_comments,
-    get_issue_transitions,
-    get_myself,
-    list_attachments,
-    list_issue_links,
-    transition_issue,
-    unassign_issue,
-    update_issue,
-    upload_attachment,
-)
+from conftest import STARTED_WITH, Agent, agent_of
+from sandbox import SandboxClient
 
 pytestmark = pytest.mark.integration
 
+RUN = f"jira-mcp test {uuid.uuid4()}"
+"""In the summary of every issue: if a key is lost, this tells our issues from those of others."""
 
-@pytest.fixture(scope="module", autouse=True)
-def project():
-    """Point the server at the sandbox project for the tests of this file."""
-    env = bootstrap.sandbox_env()
-    with pytest.MonkeyPatch.context() as patch:
-        for key, value in env.items():
-            patch.setenv(key, value)
-        yield env["JIRA_TEST_PROJECT"]
+
+@pytest.fixture(scope="module")
+def env() -> dict[str, str]:
+    return bootstrap.sandbox_env(STARTED_WITH)
 
 
 @pytest.fixture
-def new_issue(project, request):
-    """Create issues; each one is deleted after the test, whatever happens to the others."""
+def agent(env: dict[str, str]) -> Iterator[Agent]:
+    """An agent of the sandbox; its issues are deleted after the session has ended."""
+    client = SandboxClient(settings=bootstrap.sandbox_settings(env))
+    try:
+        with agent_of(client) as calls:
+            yield calls
+    finally:
+        client.delete_created()
 
-    def create(summary: str, **fields) -> str:
-        return create_test_issue(
-            request.addfinalizer, project_key=project, issue_type="Task", summary=summary, **fields
+
+@pytest.fixture
+def new_issue(agent: Agent, env: dict[str, str]) -> Callable[..., str]:
+    def create(summary: str, **fields: Any) -> str:
+        project = {"project_key": env["JIRA_TEST_PROJECT"], "issue_type": "Task"}
+        issue = agent.call(
+            "jira_write", "CreateIssue", **project, summary=f"{RUN}: {summary}", **fields
         )
+        key: str = issue["key"]
+        return key
 
     return create
 
 
 @pytest.fixture
-def issue(new_issue) -> str:
-    return new_issue(
-        f"integration test {time.time()}",
-        description=(
-            "<brief>integration smoke</brief>\n\n"
-            "Created by tests/test_integration_jira.py. Auto-deleted on teardown."
-        ),
-        labels=["integration", "auto"],
+def issue(new_issue: Callable[..., str]) -> str:
+    description = "<brief>integration smoke</brief>\n\nDeleted when the test ends."
+    return new_issue("smoke", description=description, labels=["integration", "auto"])
+
+
+def _field(agent: Agent, key: str, name: str) -> Any:
+    return agent.call("jira_read", "GetIssue", issue_key=key, fields=name)["fields"][name]
+
+
+def test_create_with_rich_params(agent: Agent, new_issue: Callable[..., str]) -> None:
+    key = new_issue(
+        "rich params",
+        description="<brief>rich</brief>",
+        labels=["a", "b"],
+        due_date="2027-01-15",
+        environment="staging",
+    )
+    assert _field(agent, key, "duedate") == "2027-01-15"
+
+
+def test_update(agent: Agent, issue: str) -> None:
+    summary = f"{RUN}: updated"
+    agent.call("jira_write", "UpdateIssue", issue_key=issue, summary=summary, labels=["updated"])
+    assert _field(agent, issue, "summary") == summary
+    assert _field(agent, issue, "labels") == ["updated"]
+
+
+def test_due_date_is_set_and_cleared(agent: Agent, issue: str) -> None:
+    for due_date in ("2027-01-15", None):
+        agent.call("jira_write", "UpdateIssue", issue_key=issue, due_date=due_date)
+        assert _field(agent, issue, "duedate") == due_date
+
+
+def test_assign_self_then_unassign(agent: Agent, issue: str) -> None:
+    me = agent.call("jira_read", "GetMyself")["accountId"]
+    agent.call("jira_execute", "AssignIssue", issue_key=issue, account_id=me)
+    assert _field(agent, issue, "assignee")["accountId"] == me
+    agent.call("jira_execute", "UnassignIssue", issue_key=issue)
+    assert _field(agent, issue, "assignee") is None
+
+
+def test_comment_round_trip(agent: Agent, issue: str) -> None:
+    added = agent.call("jira_write", "AddComment", issue_key=issue, body="integration comment")
+    [comment] = agent.call("jira_read", "GetIssueComments", issue_key=issue)["comments"]
+    assert (comment["id"], comment["body"]) == (added["id"], "integration comment")
+
+
+def test_transition_changes_the_status(agent: Agent, issue: str) -> None:
+    before = _field(agent, issue, "status")["id"]
+    offered = agent.call("jira_read", "GetIssueTransitions", issue_key=issue)["transitions"]
+    onward = [t for t in offered if t["to"]["id"] != before]
+    assert onward, "the sandbox workflow must offer a transition to another status"
+
+    agent.call(
+        "jira_execute", "TransitionIssue", issue_key=issue, transition_id=onward[0]["id"]
     )
 
-
-def _field(key: str, name: str):
-    return get_issue(issue_key=key, fields=name)["fields"][name]
+    assert _field(agent, issue, "status")["id"] == onward[0]["to"]["id"]
 
 
-class TestIssueLifecycle:
-    def test_create_with_rich_params(self, new_issue):
-        key = new_issue(
-            "rich-params test",
-            description="<brief>rich</brief>",
-            labels=["a", "b"],
-            due_date="2027-01-15",
-            environment="staging",
-        )
-        assert _field(key, "duedate") == "2027-01-15"
+def test_priority_change_is_applied(agent: Agent, issue: str) -> None:
+    details = agent.call(
+        "jira_read", "GetIssue", issue_key=issue, fields="priority", expand="editmeta"
+    )
+    editable = details["editmeta"]["fields"]
+    assert "priority" in editable, "the sandbox edit screen must have the priority field"
+    current = details["fields"]["priority"]["id"]
+    others = [p for p in editable["priority"]["allowedValues"] if p["id"] != current]
+    assert others, "the sandbox project must allow more than one priority"
 
-    def test_update_via_return_issue(self, issue):
-        update_issue(
-            issue_key=issue,
-            summary="updated summary",
-            labels=["updated"],
-        )
-        assert _field(issue, "summary") == "updated summary"
+    agent.call("jira_write", "UpdateIssue", issue_key=issue, priority=others[0]["name"])
 
-    def test_due_date_is_set_and_cleared(self, issue):
-        update_issue(issue_key=issue, due_date="2027-01-15")
-        assert _field(issue, "duedate") == "2027-01-15"
-        update_issue(issue_key=issue, due_date=None)
-        assert _field(issue, "duedate") is None
-
-    def test_assign_self_then_unassign(self, issue):
-        assign_issue(issue_key=issue, account_id=get_myself()["accountId"])
-        unassign_issue(issue_key=issue)
-
-    def test_comment_round_trip(self, issue):
-        add_comment(issue_key=issue, body="integration comment")
-        comments = get_issue_comments(issue_key=issue)
-        bodies = [c.get("body", "") for c in comments.get("comments", [])]
-        assert any("integration comment" in b for b in bodies)
-
-    def test_transition_changes_the_status(self, issue):
-        before = _field(issue, "status")["id"]
-        transitions = get_issue_transitions(issue_key=issue)["transitions"]
-        onward = [t for t in transitions if t["to"]["id"] != before]
-        assert onward, "the sandbox workflow must offer a transition to another status"
-
-        transition_issue(issue_key=issue, transition_id=onward[0]["id"])
-
-        assert _field(issue, "status")["id"] == onward[0]["to"]["id"]
-
-    def test_priority_change_is_applied(self, issue):
-        details = get_issue(issue_key=issue, fields="priority", expand="editmeta")
-        editable = details["editmeta"]["fields"]
-        assert "priority" in editable, "the sandbox edit screen must have the priority field"
-        current = details["fields"]["priority"]["id"]
-        others = [p for p in editable["priority"]["allowedValues"] if p["id"] != current]
-        assert others, "the sandbox project must allow more than one priority"
-
-        update_issue(issue_key=issue, priority=others[0]["name"])
-
-        assert _field(issue, "priority")["id"] == others[0]["id"]
+    assert _field(agent, issue, "priority")["id"] == others[0]["id"]
 
 
-class TestAttachments:
-    def test_upload_download_delete(self, issue, tmp_path):
-        payload = b"integration test payload"
-        source = tmp_path / "report.txt"
-        source.write_bytes(payload)
+def test_attachment_upload_download_delete(agent: Agent, issue: str, tmp_path: Path) -> None:
+    payload = bytes(range(256)) * 3
+    source = tmp_path / "report 1.bin"
+    source.write_bytes(payload)
+    file = {"file": source.as_uri()}
 
-        upload_attachment(issue_key=issue, file_path=str(source))
-        [attachment] = list_attachments(issue_key=issue)
-        assert attachment["filename"] == "report.txt"
+    [uploaded] = agent.call("jira_write", "UploadAttachment", issue_key=issue, attachment=file)
+    [listed] = agent.call("jira_read", "ListAttachments", issue_key=issue)
+    assert (listed["id"], listed["filename"]) == (uploaded["id"], "report 1.bin")
 
-        copy = tmp_path / "copy.txt"
-        download_attachment(attachment_id=attachment["id"], path=str(copy))
-        assert copy.read_bytes() == payload
+    answer = agent.call("jira_read", "DownloadAttachment", attachment_id=listed["id"])
+    assert Path.from_uri(answer["file"]).read_bytes() == payload
+    assert answer["sha256"] == hashlib.sha256(payload).hexdigest()
 
-        delete_attachment(attachment_id=attachment["id"])
-        assert list_attachments(issue_key=issue) == []
+    agent.call("jira_delete", "DeleteAttachment", attachment_id=listed["id"])
+    assert agent.call("jira_read", "ListAttachments", issue_key=issue) == []
 
 
-class TestIssueLinks:
-    def test_create_list_delete(self, new_issue):
-        a = new_issue("link a", description="<brief>a</brief>")
-        b = new_issue("link b", description="<brief>b</brief>")
+def test_link_create_list_delete(agent: Agent, new_issue: Callable[..., str]) -> None:
+    a, b = new_issue("link a"), new_issue("link b")
 
-        create_issue_link(type="Relates", inward_issue=a, outward_issue=b)
-        [link] = list_issue_links(issue_key=a)
-        assert link["other_key"] == b
+    agent.call(
+        "jira_write", "CreateIssueLink", type="Relates", inward_issue=a, outward_issue=b
+    )
+    [link] = agent.call("jira_read", "ListIssueLinks", issue_key=a)
+    assert link["other_key"] == b
 
-        delete_issue_link(link_id=link["id"])
-        assert list_issue_links(issue_key=a) == []
+    agent.call("jira_delete", "DeleteIssueLink", link_id=link["id"])
+    assert agent.call("jira_read", "ListIssueLinks", issue_key=a) == []
