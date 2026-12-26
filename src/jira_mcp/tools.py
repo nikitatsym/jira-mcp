@@ -458,7 +458,8 @@ Assignee = Annotated[
     str | None | Unset,
     Field(
         description="accountId from jira_read.SearchUsers, not an email or a name. "
-        "null leaves the issue unassigned."
+        'null leaves the issue unassigned. With "-1" Jira takes the default assignee of the project, '
+        "which may be nobody, and it is not checked whom."
     ),
 ]
 Reporter = Annotated[
@@ -612,7 +613,8 @@ def update_issue(
     The answer names the params that were passed: under matched if Jira now shows the same value,
     under not_compared if it shows one that it may have rewritten, such as a text. For the rest of
     the issue call jira_read.GetIssue with fields. The status and the resolution are changed by
-    jira_execute.TransitionIssue.
+    jira_execute.TransitionIssue. Without anything to change nothing is sent, and the answer has the
+    issue_key as it was passed, even if there is no such issue.
     """
     if custom_fields is not UNSET and "resolution" in custom_fields:
         raise ToolError(
