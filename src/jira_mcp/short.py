@@ -58,61 +58,54 @@ def only(*names: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
 project = only("key", "name", "projectTypeKey", "style")
 board = only("id", "name", "type")
 user = only("accountId", "displayName", "emailAddress", "active")
+field = only("id", "name", "custom")
 
 
-def _inside(value: Any, name: str) -> Any:
-    """What the object has for `name`; null stays null."""
+def _name(value: Any, key: str = "name") -> Any:
+    """The name of an object, or all of it if it has none; only null becomes null."""
     if value is None:
         return None
     if isinstance(value, dict):
-        return value.get(name)
-    raise ValueError(f"there is no object with {name}")
+        return value if value.get(key) is None else value[key]
+    raise ValueError(f"there is no object with {key}")
 
 
 def status(row: dict[str, Any]) -> dict[str, Any]:
-    category = _inside(row.get("statusCategory"), "name")
-    return {"id": row.get("id"), "name": row.get("name"), "category": category}
-
-
-def field(row: dict[str, Any]) -> dict[str, Any]:
-    return {"id": row.get("id"), "name": row.get("name"), "custom": row.get("custom")}
+    short = only("id", "name")(row)
+    if "statusCategory" in row:
+        short["category"] = _name(row["statusCategory"])
+    return short
 
 
 def issue(row: dict[str, Any]) -> dict[str, Any]:
     fields = fields_of(row)
-    known = {name: fields[name] for name in ("summary", "updated", "labels") if name in fields}
-    names = {name: _inside(fields.get(name), "name") for name in ("status", "priority", "issuetype")}
-    assignee = _inside(fields.get("assignee"), "displayName")
-    return {"key": id_of(row, "key")} | known | names | {"assignee": assignee}
+    names = {"status": "name", "priority": "name", "issuetype": "name", "assignee": "displayName"}
+    return (
+        {"key": id_of(row, "key")}
+        | only("summary", "updated", "labels")(fields)
+        | {name: _name(fields[name], key) for name, key in names.items() if name in fields}
+    )
 
 
 def comment(row: dict[str, Any]) -> dict[str, Any]:
-    body = row.get("body")
-    text = body if isinstance(body, str) else adf_to_text(body)
-    short = {
-        "id": id_of(row),
-        "author": _inside(row.get("author"), "displayName"),
-        "created": row.get("created"),
-        "updated": row.get("updated"),
-        "body": text[:_PREVIEW] if body else None,
-    }
-    if len(text) > _PREVIEW:
-        short["truncated"] = True
-    return short | {name: row[name] for name in ("visibility", "jsdPublic") if name in row}
+    short = only("author", "created", "updated", "body", "visibility", "jsdPublic")(row)
+    if "author" in row:
+        short["author"] = _name(row["author"], "displayName")
+    if (body := row.get("body")) is not None:
+        text = body if isinstance(body, str) else adf_to_text(body)
+        short["body"] = text[:_PREVIEW]
+        if len(text) > _PREVIEW:
+            short["truncated"] = True
+    return {"id": id_of(row)} | short
 
 
 def links(row: dict[str, Any]) -> list[dict[str, Any]]:
     """A link names only the other issue, as the outward or the inward one."""
-    both = {"outward": row.get("outwardIssue"), "inward": row.get("inwardIssue")}
+    kind = {"type": _name(row["type"])} if "type" in row else {}
     found = [
-        {
-            "id": id_of(row),
-            "type": _inside(row.get("type"), "name"),
-            "direction": direction,
-            "other_key": id_of(other, "key"),
-        }
-        for direction, other in both.items()
-        if isinstance(other, dict)
+        {"id": id_of(row)} | kind | {"direction": direction, "other_key": id_of(other, "key")}
+        for direction in ("outward", "inward")
+        if isinstance(other := row.get(f"{direction}Issue"), dict)
     ]
     if not found:
         raise ValueError("the link names no other issue")

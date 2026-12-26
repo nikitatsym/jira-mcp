@@ -67,10 +67,57 @@ SHORT_COMMENTS = {
     "total": 3,
     "comments": [
         {"id": "7", "author": "Jane", "created": "c", "updated": "u", "body": "one\ntwo"},
-        {"id": "8", "author": None, "created": None, "updated": None, "body": LONG[:200],
-         "truncated": True, "visibility": RESTRICTED, "jsdPublic": False},
+        {"id": "8", "author": None, "body": LONG[:200], "truncated": True, "visibility": RESTRICTED,
+         "jsdPublic": False},
     ],
 }
+
+
+@pytest.mark.parametrize(
+    ("operation", "params", "path", "name", "row", "shown"),
+    [
+        ("SearchIssues", {"jql": "x"}, SEARCH, "issues", {"key": "X-1", "fields": {}}, {"key": "X-1"}),
+        (
+            "SearchIssues", {"jql": "x"}, SEARCH, "issues",
+            {"key": "X-1", "fields": {"assignee": None, "priority": None, "status": {"name": "Open"}}},
+            {"key": "X-1", "assignee": None, "priority": None, "status": "Open"},
+        ),
+        (
+            "SearchIssues", {"jql": "x"}, SEARCH, "issues",
+            {"key": "X-1", "fields": {"assignee": {"accountId": "a-1"}, "status": {"id": "3", "name": None}}},
+            {"key": "X-1", "assignee": {"accountId": "a-1"}, "status": {"id": "3", "name": None}},
+        ),
+        ("GetIssueComments", {"issue_key": "X-1"}, f"{ISSUE}/comment", "comments", {"id": "7"}, {"id": "7"}),
+        (
+            "GetIssueComments", {"issue_key": "X-1"}, f"{ISSUE}/comment", "comments",
+            {"id": "7", "author": {"accountId": "a-1"}, "updated": None, "body": None},
+            {"id": "7", "author": {"accountId": "a-1"}, "updated": None, "body": None},
+        ),
+        (
+            "GetIssueComments", {"issue_key": "X-1"}, f"{ISSUE}/comment", "comments",
+            {"id": "7", "body": ""}, {"id": "7", "body": ""},
+        ),
+    ],
+)
+def test_null_is_shown_only_where_jira_shows_it(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, Any], path: str, name: str, row: Any, shown: Any
+) -> None:
+    jira.on("GET", path, {name: [row]})
+    assert agent.call("jira_read", operation, **params) == {name: [shown]}
+
+
+def test_a_status_and_a_field_have_only_what_jira_sends(jira: Jira, agent: Agent) -> None:
+    statuses = [
+        {"id": "3", "name": "Open", "statusCategory": {"name": "To Do"}, "iconUrl": "u"},
+        {"id": "4", "statusCategory": None},
+        {"id": "5"},
+    ]
+    jira.on("GET", "/rest/api/3/status", statuses)
+    assert agent.call("jira_read", "ListStatuses") == [
+        {"id": "3", "name": "Open", "category": "To Do"}, {"id": "4", "category": None}, {"id": "5"},
+    ]
+    jira.on("GET", "/rest/api/3/field", [{"id": "a", "custom": False, "schema": {}}, {"id": "b"}])
+    assert agent.call("jira_read", "ListFields") == [{"id": "a", "custom": False}, {"id": "b"}]
 
 
 def test_a_cut_comment_and_a_restricted_one_are_marked(jira: Jira, agent: Agent) -> None:
