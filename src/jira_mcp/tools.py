@@ -13,7 +13,7 @@ from pydantic import Field
 from . import short
 from .client import JiraClient
 from .config import Settings
-from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId
+from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId, Visibility
 from .outcome import explained
 from .prepare import (
     issue_fields,
@@ -598,8 +598,18 @@ Restriction = Annotated[
 ]
 _COMMENT_REMEDY = (
     "If others may read it, restrict it with jira_write.UpdateComment and its param visibility, or "
-    "delete it with jira_delete.DeleteComment"
+    "delete it with jira_delete.DeleteComment. A reply cannot be restricted: it has the visibility "
+    "of the comment that it answers"
 )
+_WORKLOG_REMEDY = (
+    "If others may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog"
+)
+
+
+def _with_audience(look: str, visibility: Visibility | Unset, remedy: str) -> str:
+    if visibility is UNSET:
+        return look
+    return f"{look}. Its audience is not confirmed either: look at its visibility. {remedy}"
 
 
 @server.op(jira_write)
@@ -608,13 +618,19 @@ def add_comment(
     body: PlainText,
     visibility: Restriction = UNSET,
 ) -> dict[str, Any]:
-    """Add a comment to an issue."""
+    """Add a comment to an issue, for everybody who sees it or only for a role or a group.
+
+    A role or a group does not make it an internal note of Jira Service Management, which this server
+    cannot add. There jsdPublic in an answer tells whether the customer sees the comment.
+    """
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
     look = _read_page(issue_key, "comment")
     received = get_client().post_object(
-        f"/rest/api/3/issue/{issue_key}/comment", json=payload, look=look
+        f"/rest/api/3/issue/{issue_key}/comment",
+        json=payload,
+        look=_with_audience(look, visibility, _COMMENT_REMEDY),
     )
     with explained(
         lambda _: f"A comment on {issue_key} was saved, do not add it again. See {look}. {_COMMENT_REMEDY}"
@@ -647,7 +663,9 @@ def update_comment(
         payload["visibility"] = visibility
     look = _read_page(issue_key, "comment")
     received = get_client().put_object(
-        f"/rest/api/3/issue/{issue_key}/comment/{comment_id}", json=payload, look=look
+        f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
+        json=payload,
+        look=_with_audience(look, visibility, _COMMENT_REMEDY),
     )
     with explained(
         lambda _: f"The change of a comment on {issue_key} was saved. See {look}. {_COMMENT_REMEDY}"
@@ -712,11 +730,12 @@ def add_worklog(
         body["visibility"] = visibility
     look = _read_page(issue_key, "worklog")
     received = get_client().post_object(
-        f"/rest/api/3/issue/{issue_key}/worklog", json=body, look=look
+        f"/rest/api/3/issue/{issue_key}/worklog",
+        json=body,
+        look=_with_audience(look, visibility, _WORKLOG_REMEDY),
     )
     with explained(
-        lambda _: f"A worklog on {issue_key} was saved, do not add it again. See {look}. If others "
-        "may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog"
+        lambda _: f"A worklog on {issue_key} was saved, do not add it again. See {look}. {_WORKLOG_REMEDY}"
     ):
         check_text(received, visibility)
     return received

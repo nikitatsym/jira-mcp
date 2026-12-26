@@ -127,6 +127,31 @@ def test_a_restriction_that_jira_does_not_confirm_is_an_error(
 
 @writes
 @pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (httpx2.Response(502, text="bad gateway"), True),
+        (lost(httpx2.ReadTimeout, "timed out"), True),
+        (httpx2.Response(200, html="<title>Log in</title>"), False),
+    ],
+    ids=["502", "lost", "broken"],
+)
+def test_an_unknown_outcome_leaves_a_restriction_unconfirmed(
+    jira: Jira, agent: Agent, operation: str, answer: Answer, refused: bool
+) -> None:
+    _saved(jira, operation, answer)
+    call = agent.refusal if refused else agent.crash
+
+    text = call("jira_write", operation, **_params(operation), visibility=ROLE)
+    assert "Its audience is not confirmed either" in text
+    assert REMEDY[operation] in text
+
+    text = call("jira_write", operation, **_params(operation))
+    assert "Look before you repeat it: " in text
+    assert "confirmed" not in text
+
+
+@writes
+@pytest.mark.parametrize(
     ("asked", "shown"),
     [
         (ROLE, {**ROLE, "identifier": "Administrators"}),

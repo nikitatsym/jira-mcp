@@ -60,7 +60,7 @@ COMMENTS = {
     "comments": [
         {"id": "7", "author": {"displayName": "Jane", "avatarUrls": {}}, "created": "c", "updated": "u",
          "body": {"type": "doc", "content": [*adf("one")["content"], *adf("two")["content"]]}},
-        {"id": 8, "author": None, "body": adf(LONG), "visibility": RESTRICTED},
+        {"id": 8, "author": None, "body": adf(LONG), "visibility": RESTRICTED, "jsdPublic": False},
     ],
 }
 SHORT_COMMENTS = {
@@ -68,7 +68,7 @@ SHORT_COMMENTS = {
     "comments": [
         {"id": "7", "author": "Jane", "created": "c", "updated": "u", "body": "one\ntwo"},
         {"id": "8", "author": None, "created": None, "updated": None, "body": LONG[:200],
-         "truncated": True, "visibility": RESTRICTED},
+         "truncated": True, "visibility": RESTRICTED, "jsdPublic": False},
     ],
 }
 

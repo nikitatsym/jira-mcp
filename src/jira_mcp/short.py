@@ -98,9 +98,7 @@ def comment(row: dict[str, Any]) -> dict[str, Any]:
     }
     if len(text) > _PREVIEW:
         short["truncated"] = True
-    if "visibility" in row:
-        short["visibility"] = row["visibility"]
-    return short
+    return short | {name: row[name] for name in ("visibility", "jsdPublic") if name in row}
 
 
 def links(row: dict[str, Any]) -> list[dict[str, Any]]:
