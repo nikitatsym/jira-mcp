@@ -290,6 +290,17 @@ LISTS: list[tuple[str, dict[str, Any], str, str, Any]] = [
 BARE = ("ListStatuses", "ListFields", "SearchUsers")
 
 
+@pytest.mark.parametrize("operation", ["SearchIssues", "GetSprintIssues", "GetBoardBacklog"])
+def test_the_description_of_an_issue_stays_out_of_its_row(
+    jira: Jira, agent: Agent, operation: str
+) -> None:
+    _, params, path, name, _ = next(entry for entry in LISTS if entry[0] == operation)
+    fields = {"summary": "s", "description": adf("long")}
+    jira.on("GET", path, {name: [{"key": "X-1", "fields": fields}]})
+    assert agent.call("jira_read", operation, **params) == {name: [{"key": "X-1", "summary": "s"}]}
+    assert "description" in jira.requests[0].url.params["fields"].split(",")
+
+
 @pytest.mark.parametrize(("operation", "params", "path", "name", "row"), LISTS)
 def test_a_row_that_cannot_be_read_is_named_and_not_left_out(
     jira: Jira, agent: Agent, operation: str, params: dict[str, Any], path: str, name: str, row: Any

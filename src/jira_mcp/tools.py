@@ -159,8 +159,7 @@ def search_issues(
 ) -> dict[str, Any]:
     """Search issues with JQL, page by page.
 
-    A new or changed issue is found only after a while. brief in a row is the <brief>summary</brief>
-    of the description, if it has one.
+    A new or changed issue is found only after a while.
     """
     params: dict[str, Any] = {"jql": jql, "maxResults": limit}
     params["fields"] = short.ISSUE_FIELDS if fields is UNSET else fields
