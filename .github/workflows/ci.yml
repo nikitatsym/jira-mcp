@@ -2,8 +2,8 @@ name: CI
 
 on:
   workflow_dispatch:
-  # Weekly integration run keeps the free Jira Cloud sandbox from being
-  # deactivated for inactivity (Atlassian does so after ~120 idle days).
+  # The weekly integration run shows when Jira changes. It does not keep the free
+  # sandbox alive: Atlassian wants a login in the browser for that.
   schedule:
     - cron: "0 6 * * 1"
   pull_request:

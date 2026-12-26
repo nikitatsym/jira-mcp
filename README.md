@@ -148,6 +148,7 @@ the check passes. The integration tests run beside it and hold nothing up, so ru
 
 If a release is on GitHub but not in the package index, start the workflow **Pages** with its version.
 
-CI also runs once a week, so that Atlassian does not turn the sandbox off. GitHub disables such a workflow
-after 60 days without activity in the repository, and then a push releases nothing until somebody enables
-it under **Actions**.
+CI also runs once a week, which shows when Jira changes. It does not keep the sandbox alive: Atlassian
+turns off an idle free site despite these runs, so log in to it in the browser now and then. GitHub
+disables such a workflow after 60 days without activity in the repository, and then a push releases
+nothing until somebody enables it under **Actions**.
