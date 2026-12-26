@@ -116,6 +116,10 @@ _PARAMS = {
 }
 
 
+def param_of(field: str) -> str:
+    return _PARAMS.get(field, field)
+
+
 def issue_fields(
     named: Mapping[str, Any], custom_fields: dict[str, Any] | Unset
 ) -> dict[str, Any]:
@@ -125,7 +129,7 @@ def issue_fields(
     """
     custom = {} if custom_fields is UNSET else custom_fields
     if taken := sorted(named.keys() & custom.keys()):
-        params = ", ".join(_PARAMS.get(name, name) for name in taken)
+        params = ", ".join(map(param_of, taken))
         raise ToolError(
             f"Nothing was sent: {', '.join(taken)} in custom_fields would replace a param. "
             f"Pass it as {params}."

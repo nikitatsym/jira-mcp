@@ -72,7 +72,8 @@ def test_create_with_rich_params(agent: Agent, new_issue: Callable[..., str]) ->
 
 def test_update(agent: Agent, issue: str) -> None:
     summary = f"{RUN}: updated"
-    agent.call("jira_write", "UpdateIssue", issue_key=issue, summary=summary, labels=["updated"])
+    answer = agent.call("jira_write", "UpdateIssue", issue_key=issue, summary=summary, labels=["updated"])
+    assert answer == {"key": issue, "matched": ["summary", "labels"], "not_compared": []}
     assert _field(agent, issue, "summary") == summary
     assert _field(agent, issue, "labels") == ["updated"]
 

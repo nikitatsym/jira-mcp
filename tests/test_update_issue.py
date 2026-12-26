@@ -1,4 +1,4 @@
-"""UpdateIssue: one PUT whose answer has the issue, so that ignored fields are noticed."""
+"""UpdateIssue: one PUT whose answer has the issue, and what an agent learns of it."""
 
 from typing import Any
 
@@ -31,12 +31,33 @@ def saves(jira: Jira) -> None:
 def test_only_what_is_passed_changes_and_null_clears(
     jira: Jira, agent: Agent, params: dict[str, Any], fields: dict[str, Any]
 ) -> None:
-    updated = agent.call("jira_write", "UpdateIssue", issue_key="X-1", **params)
+    agent.call("jira_write", "UpdateIssue", issue_key="X-1", **params)
 
-    assert updated == {"key": "X-1", "fields": fields}
     [put] = jira.requests
-    assert put.url.params["returnIssue"] == "true"
+    assert dict(put.url.params) == {"returnIssue": "true"}
     assert jira.sent("PUT") == [{"fields": fields}]
+
+
+@pytest.mark.parametrize(
+    ("params", "matched", "not_compared"),
+    [
+        ({"due_date": "2027-01-15", "labels": ["a"]}, ["due_date", "labels"], []),
+        ({"summary": "s", "description": "text"}, ["summary"], ["description"]),
+        ({"description": None, "environment": None}, ["description", "environment"], []),
+        ({"fix_versions": ["1"], "affects_versions": [], "components": ["a"]},
+         ["components", "fix_versions", "affects_versions"], []),
+        ({"assignee": "a-1", "reporter": "a-2", "priority": None}, ["priority", "assignee", "reporter"], []),
+        # Jira picks the user.
+        ({"assignee": "-1", "reporter": None}, [], ["assignee", "reporter"]),
+        ({"due_date": None, "custom_fields": {"customfield_1": 1, "issuetype": {"id": "3"}}},
+         ["due_date"], ["customfield_1", "issuetype"]),
+    ],
+)
+def test_the_answer_names_what_was_compared_as_it_was_passed(
+    agent: Agent, params: dict[str, Any], matched: list[str], not_compared: list[str]
+) -> None:
+    answer = agent.call("jira_write", "UpdateIssue", issue_key="X-1", **params)
+    assert answer == {"key": "X-1", "matched": matched, "not_compared": not_compared}
 
 
 def test_without_changes_nothing_is_sent(jira: Jira, agent: Agent) -> None:
@@ -62,9 +83,11 @@ def test_custom_fields_do_not_get_around_a_param(
 
 
 def test_an_answer_without_the_issue_proves_nothing(jira: Jira, agent: Agent) -> None:
-    jira.on("PUT", ISSUE, {"key": "X-1"})
-    text = agent.crash("jira_write", "UpdateIssue", issue_key="X-1", summary="new")
-    assert "the answer has no fields" in text
+    for answer, why in (({"key": "X-1"}, "fields"), ({"fields": {"summary": "new"}}, "key")):
+        jira.on("PUT", ISSUE, answer)
+        text = agent.crash("jira_write", "UpdateIssue", issue_key="X-1", summary="new")
+        assert f"the answer has no {why}" in text
+        assert "Jira has accepted the update, but not confirmed all of it." in text
 
 
 def test_the_reason_of_jira_is_told_in_full(jira: Jira, agent: Agent) -> None:

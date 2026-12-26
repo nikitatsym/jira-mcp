@@ -17,6 +17,7 @@ from .outcome import explained
 from .prepare import (
     issue_fields,
     jira_time,
+    param_of,
     text_to_adf,
     transition_changes,
     values_set,
@@ -546,7 +547,10 @@ def update_issue(
 ) -> dict[str, Any]:
     """Update an issue: only what is passed changes, and lists are replaced.
 
-    The status and the resolution are changed by jira_execute.TransitionIssue.
+    The answer names the params that were passed: under matched if Jira now shows the same value,
+    under not_compared if it shows one that it may have rewritten, such as a text. For the rest of
+    the issue call jira_read.GetIssue with fields. The status and the resolution are changed by
+    jira_execute.TransitionIssue.
     """
     if custom_fields is not UNSET and "resolution" in custom_fields:
         raise ToolError(
@@ -568,13 +572,20 @@ def update_issue(
     look = _read("GetIssue", issue_key=issue_key, fields=_fields_csv(fields))
     received = get_client().put_object(
         f"/rest/api/3/issue/{issue_key}",
-        params={"returnIssue": "true", "expand": "names"},
+        params={"returnIssue": "true"},
         json={"fields": fields},
         look=look,
     )
     with explained(lambda _: f"Jira has accepted the update, but not confirmed all of it. See {look}"):
-        check_fields(fields, received)
-    return received
+        matched = check_fields(fields, received)
+        key = id_of(received, "key")
+    custom = {} if custom_fields is UNSET else custom_fields
+    params = {name: name if name in custom else param_of(name) for name in fields}
+    return {
+        "key": key,
+        "matched": [params[name] for name in matched],
+        "not_compared": [param for name, param in params.items() if name not in matched],
+    }
 
 
 PlainText = Annotated[str, Field(description="Plain text, no markdown.")]

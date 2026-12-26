@@ -23,6 +23,7 @@ _TOLD_BY = {
 """What tells the values of a field from one another."""
 
 _LISTS = ("components", "fixVersions", "versions")
+_LONG_TEXTS = ("description", "environment")
 
 
 def fields_of(issue: dict[str, Any]) -> dict[str, Any]:
@@ -32,35 +33,45 @@ def fields_of(issue: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("the answer has no fields")
 
 
-def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> None:
+def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> list[str]:
     """Refuse an issue that lacks a field or shows another value than the one sent.
 
     A value that Jira may rewrite, such as a long text or that of a custom field, is not compared.
+    The result is the names of the fields that were compared.
     """
     fields = fields_of(issue)
-    wrong = []
+    matched, wrong = [], []
     for name, sent in asked.items():
         if name not in fields:
             wrong.append(f"{name} is missing")
+        elif not _is_clear(name, sent):
+            continue
         elif difference := _difference(name, sent, fields[name]):
             wrong.append(f"{name} {difference}")
+        else:
+            matched.append(name)
     if wrong:
         raise ToolError(
             f"Jira has not taken all fields: {'; '.join(wrong)}. Is the field on the screen of the "
             "project, may this account change it, and does the value exist there?"
         )
+    return matched
+
+
+def _is_clear(name: str, sent: Any) -> bool:
+    if name in _LONG_TEXTS:
+        return sent is None
+    # In these cases Jira picks the user.
+    if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
+        return False
+    return _comparable(name, sent) is not _UNCLEAR
 
 
 def _difference(name: str, sent: Any, shown: Any) -> str | None:
-    """How the value shown differs from the one sent; None also if that cannot be told."""
-    if name in ("description", "environment"):
-        return "was to be None and is not" if sent is None and shown is not None else None
-    # In these cases Jira picks the user.
-    if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
-        return None
+    """How the value shown differs from the one sent, which has to be a clear one."""
+    if name in _LONG_TEXTS:
+        return None if shown is None else "was to be None and is not"
     want, got = _comparable(name, sent), _comparable(name, shown)
-    if want is _UNCLEAR:
-        return None
     if got is _UNCLEAR:
         raise ValueError(f"the answer has a {name} that cannot be read")
     same = _folded(want) == _folded(got) if _TOLD_BY.get(name) in ("name", "key") else want == got
