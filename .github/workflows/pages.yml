@@ -14,6 +14,12 @@ permissions:
   pages: write
   id-token: write
 
+# The queue of ci.yml on main: two at once could overwrite a newer index with an older one.
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   publish:
     runs-on: ubuntu-latest

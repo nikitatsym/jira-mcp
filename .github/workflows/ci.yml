@@ -31,6 +31,13 @@ permissions:
   pages: write
   id-token: write
 
+# Releases go one after another, and the workflow Pages waits in the same queue. By default only one
+# run could wait, and the weekly one would cancel a release that does.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   check:
     if: github.event_name != 'schedule'
