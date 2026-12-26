@@ -119,19 +119,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p _site/simple/jira-mcp
+          python3 scripts/build_index.py dist/*.whl _site/simple/jira-mcp
           cp docs/index.html _site/
-
-          # Generate PEP 503 index from all releases
-          {
-            echo '<!DOCTYPE html><html><body>'
-            gh release list --json tagName -q '.[].tagName' | while read -r tag; do
-              V="${tag#v}"
-              WHL="jira_mcp-${V}-py3-none-any.whl"
-              echo "<a href=\"https://github.com/nikitatsym/jira-mcp/releases/download/${tag}/${WHL}\">${WHL}</a>"
-            done
-            echo '</body></html>'
-          } > _site/simple/jira-mcp/index.html
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
