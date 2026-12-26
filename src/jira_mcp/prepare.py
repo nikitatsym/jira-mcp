@@ -49,6 +49,22 @@ def jira_time(moment: datetime) -> str:
     return f"{moment:%Y-%m-%dT%H:%M:%S}.{moment.microsecond // 1000:03}{moment:%z}"
 
 
+_OPEN_WORKLOG = {"id", "comment", "started", "timeSpent", "timeSpentSeconds", "properties"}
+"""What a worklog has in the specification, without visibility."""
+
+
+def _refuse_audience(worklogs: list[Any]) -> None:
+    """Refuse visibility, and every unknown name too: it may be a misspelled visibility."""
+    rows = [row for value in worklogs for row in (value if isinstance(value, list) else [value])]
+    names = {name for row in rows if isinstance(row, dict) for name in row}
+    if others := sorted(names - _OPEN_WORKLOG):
+        raise ToolError(
+            f"Nothing was sent: a worklog in a transition cannot have {', '.join(others)}. Everybody "
+            "who sees the issue can read it; add a restricted one with jira_write.AddWorklog and its "
+            "param visibility."
+        )
+
+
 def transition_changes(
     resolution: str | None | Unset,
     comment: str | Unset,
@@ -68,6 +84,8 @@ def transition_changes(
             "issue can read, or add a restricted one with jira_write.AddComment and its param "
             "visibility."
         )
+    actions = update.get("worklog", [])
+    _refuse_audience([fields.get("worklog"), *(value for a in actions for value in a.values())])
     named = [*short_fields, *fields, *update]
     if twice := sorted({name for name in named if named.count(name) > 1}):
         raise ToolError(

@@ -11,6 +11,8 @@ MOVE = ("POST", "/rest/api/3/issue/X-1/transitions")
 READ = ("GET", "/rest/api/3/issue/X-1")
 PARAMS = {"issue_key": "X-1", "transition_id": "31"}
 COMMENT = [{"add": {"body": adf("done")}}]
+WORKLOG = {"timeSpent": "1h", "started": "2026-06-08T10:00:00.000+0000", "comment": adf("tested")}
+ROLE = {"type": "role", "value": "Administrators"}
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +36,8 @@ def moves(jira: Jira) -> None:
         ({"resolution": "Done"}, {"fields": {"resolution": {"name": "Done"}}}, "resolution"),
         ({"resolution": None}, {"fields": {"resolution": None}}, "resolution"),
         ({"comment": "done"}, {"update": {"comment": COMMENT}}, None),
+        ({"update": {"worklog": [{"add": WORKLOG}]}}, {"update": {"worklog": [{"add": WORKLOG}]}}, None),
+        ({"update": {"worklog": [{"remove": {"id": "9"}}]}}, {"update": {"worklog": [{"remove": {"id": "9"}}]}}, None),
         ({"fields": {"b": None, "a": []}}, {"fields": {"b": None, "a": []}}, "a,b"),
         ({"fields": {}, "update": {}}, {}, None),
         ({"update": {"resolution": [{"set": None}]}}, {"update": {"resolution": [{"set": None}]}}, "resolution"),
@@ -83,6 +87,16 @@ MISSPELLED = {"body": adf("done"), "visibility": {"type": "role", "identifer": "
         ({"update": {"comment": COMMENT}}, "pass a comment as the param comment"),
         ({"update": {"comment": [{"add": MISSPELLED}]}}, "a restricted one with jira_write.AddComment"),
         ({"comment": "done", "fields": {"comment": MISSPELLED}}, "a restricted one with jira_write.AddComment"),
+        *(
+            (params, "Nothing was sent: a worklog in a transition cannot have visib")
+            for params in (
+                {"update": {"worklog": [{"add": WORKLOG}, {"add": WORKLOG | {"visibility": ROLE}}]}},
+                {"update": {"worklog": [{"add": WORKLOG | {"visibility": None}}]}},
+                {"update": {"worklog": [{"add": WORKLOG | {"visibilty": ROLE}}]}},
+                {"update": {"worklog": [{"set": [WORKLOG | {"visibility": ROLE}]}]}},
+                {"fields": {"worklog": WORKLOG | {"visibility": ROLE}}},
+            )
+        ),
         ({"fields": {"a": 1, "b": 1}, "update": {"b": [{"set": 2}], "a": [{"add": 3}]}}, "a, b is passed more"),
         ({"comment": None}, "  - comment - "),
         ({"transition_id": 31}, "  - transition_id - Input should be a valid string (got 31)"),
@@ -129,6 +143,7 @@ def test_a_field_that_jira_has_not_taken_is_an_error_after_the_transition(
         ({"resolution": "Done"}, "resolution,status", False),
         ({"fields": {"b": 1}, "update": {"a": [{"add": 1}]}}, "a,b,status", False),
         ({"comment": "done", "resolution": None}, "comment,resolution,status", True),
+        ({"update": {"worklog": [{"add": WORKLOG}]}}, "status,worklog", True),
     ],
 )
 def test_after_an_unknown_outcome_the_hint_names_what_was_sent(

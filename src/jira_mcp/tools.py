@@ -799,7 +799,8 @@ def transition_issue(
         Field(
             description="Actions on fields, by the id of the field, for what the other params "
             "cannot say. A field can be only in one of them. The result is checked only for a "
-            "field whose one action is set."
+            "field whose one action is set. Everybody who sees the issue can read a worklog that is "
+            "added here; for a restricted one call jira_write.AddWorklog."
         ),
     ] = UNSET,
 ) -> None:
@@ -812,10 +813,10 @@ def transition_issue(
         body["update"] = body_update
 
     sent = _fields_csv({"status", *body_fields, *body_update})
-    if comment is UNSET:
-        look = _read("GetIssue", issue_key=issue_key, fields=sent)
-    else:
+    if "comment" in body_update or "worklog" in body_update:
         look = _read_page(issue_key, sent)
+    else:
+        look = _read("GetIssue", issue_key=issue_key, fields=sent)
     get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
     if asked := body_fields | values_set(body_update):
