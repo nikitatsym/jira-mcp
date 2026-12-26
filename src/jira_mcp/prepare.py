@@ -1,29 +1,10 @@
 """From the params of an operation to the JSON of Jira, and from its texts back to plain ones."""
 
-import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
 from mcp_plinth import UNSET, ToolError, Unset
-
-_BRIEF = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
-
-
-def require_brief(description: str, limit: int) -> None:
-    """Refuse a description without a short <brief>; with the limit 0 it needs none."""
-    if limit == 0:
-        return
-    found = _BRIEF.search(description)
-    if not found:
-        raise ToolError(
-            "Nothing was sent: the description needs a <brief>one-line summary</brief> of at most "
-            f"{limit} characters, best at its top."
-        )
-    if (length := len(found[1].strip())) > limit:
-        raise ToolError(
-            f"Nothing was sent: the <brief> has {length} characters, and this server takes {limit}."
-        )
 
 
 def text_to_adf(text: str) -> dict[str, Any]:

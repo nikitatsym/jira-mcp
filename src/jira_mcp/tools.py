@@ -11,6 +11,7 @@ from mcp_plinth import ROOT, UNSET, APIError, InputFile, Server, ToolError, Unse
 from pydantic import Field
 
 from . import short
+from .brief import BRIEF_RULE, require_brief
 from .client import JiraClient
 from .config import Settings
 from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId, Visibility
@@ -18,7 +19,6 @@ from .outcome import explained
 from .prepare import (
     issue_fields,
     jira_time,
-    require_brief,
     text_to_adf,
     transition_changes,
     values_set,
@@ -171,7 +171,8 @@ def search_issues(
 ) -> dict[str, Any]:
     """Search issues with JQL, page by page.
 
-    A new or changed issue is found only after a while.
+    A new or changed issue is found only after a while. brief in a row is the <brief>summary</brief>
+    of the description, if it has one.
     """
     params: dict[str, Any] = {"jql": jql, "maxResults": limit}
     params["fields"] = short.ISSUE_FIELDS if fields is UNSET else fields
@@ -356,7 +357,8 @@ def list_sprints(
 def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
     """Get the first issues in a sprint. SearchIssues with sprint = <id> has all, page by page."""
     found = get_client().get(
-        f"/rest/agile/1.0/sprint/{sprint_id}/issue", params={"maxResults": limit}
+        f"/rest/agile/1.0/sprint/{sprint_id}/issue",
+        params={"maxResults": limit, "fields": short.ISSUE_FIELDS},
     )
     return short.page(found, "issues", short.issue)
 
@@ -365,7 +367,8 @@ def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
 def get_board_backlog(board_id: int, limit: Limit = 20) -> dict[str, Any]:
     """Get the first issues in the backlog of a board."""
     found = get_client().get(
-        f"/rest/agile/1.0/board/{board_id}/backlog", params={"maxResults": limit}
+        f"/rest/agile/1.0/board/{board_id}/backlog",
+        params={"maxResults": limit, "fields": short.ISSUE_FIELDS},
     )
     return short.page(found, "issues", short.issue)
 
@@ -471,10 +474,7 @@ def _shared_fields(
     }
 
 
-_BRIEF_RULE = (
-    "Plain text, no markdown. It needs a <brief>one-line summary</brief> of at most 100 characters. "
-    "A server may have another limit or, with MCP_JIRA_BRIEF_MAX=0, none; a refusal names it."
-)
+_DESCRIPTION = f"Plain text, no markdown. {BRIEF_RULE}"
 
 
 @server.op(jira_write)
@@ -482,7 +482,7 @@ def create_issue(
     project_key: str,
     issue_type: Annotated[str, Field(description="Name from jira_read.ListIssueTypes.")],
     summary: str,
-    description: Annotated[str | Unset, Field(description=_BRIEF_RULE)] = UNSET,
+    description: Annotated[str | Unset, Field(description=_DESCRIPTION)] = UNSET,
     priority: Priority = UNSET,
     assignee: Assignee = UNSET,
     reporter: Reporter = UNSET,
@@ -546,7 +546,7 @@ def update_issue(
     issue_key: PathId,
     summary: str | Unset = UNSET,
     description: Annotated[
-        str | None | Unset, Field(description=f"{_BRIEF_RULE} null clears the description.")
+        str | None | Unset, Field(description=f"{_DESCRIPTION} null clears the description.")
     ] = UNSET,
     labels: Labels = UNSET,
     components: Components = UNSET,

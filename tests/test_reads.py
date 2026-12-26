@@ -37,7 +37,7 @@ def test_a_search_gives_short_rows_on_every_page(jira: Jira, agent: Agent) -> No
 
     assert first == second == {"issues": [SHORT], "nextPageToken": "t-2", "isLast": False}
     one, two = (request.url.params for request in jira.requests)
-    fields = "assignee,issuetype,key,labels,priority,status,summary,updated"
+    fields = "assignee,description,issuetype,key,labels,priority,status,summary,updated"
     assert dict(one) == {"jql": "project = X", "maxResults": "20", "fields": fields}
     assert dict(two) == dict(one) | {"maxResults": "0", "nextPageToken": "t-2"}
 
