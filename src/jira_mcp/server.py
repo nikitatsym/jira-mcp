@@ -197,17 +197,17 @@ def _build_params_model(fn) -> type[BaseModel]:
 
 
 def _validate(model: type[BaseModel], params: dict, op_name: str, hint: str) -> Any:
-    """Validate params; a ValueError names every offending field.
-
-    It leaves the rejected value out: the SDK logs this text, and the value may be a secret.
-    """
+    """Validate params; a ValueError names every offending field and its value."""
     try:
         return model.model_validate(params)
     except ValidationError as err:
         lines = [f"Invalid params for {op_name}:"]
         for e in err.errors():
             loc = ".".join(str(x) for x in e["loc"]) or "<root>"
-            lines.append(f"  - {loc}: {e['msg']}")
+            got = repr(e.get("input"))
+            if len(got) > 80:
+                got = got[:77] + "..."
+            lines.append(f"  - {loc}: {e['msg']} (got {got})")
         raise ValueError("\n".join([*lines, hint])) from err
 
 

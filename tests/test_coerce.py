@@ -105,7 +105,7 @@ class TestExtraForbid:
             _validate(model, {"a": 1, "parent_key": "STS-238"}, "Fn", "Read the schema.")
         assert str(exc.value) == (
             "Invalid params for Fn:\n"
-            "  - parent_key: Extra inputs are not permitted\n"
+            "  - parent_key: Extra inputs are not permitted (got 'STS-238')\n"
             "Read the schema."
         )
 
@@ -128,7 +128,7 @@ class TestMissingRequired:
 
 
 class TestTypeMismatch:
-    """Wrong-type values produce a field-level message pointing at the bad item."""
+    """Wrong-type values produce a field-level message naming the bad value."""
 
     def test_wrong_type(self):
         def fn(labels: list[int]):

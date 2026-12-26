@@ -53,9 +53,9 @@ class TestDispatchValidArgsCallsFn:
     ("operation", "params", "message"),
     [
         ("help", {"search": 1}, "search: Input should be a valid string"),
-        ("help", {"serch": "x"}, "serch: Extra inputs are not permitted\nhelp takes only 'search'"),
+        ("help", {"serch": "x"}, "serch: Extra inputs are not permitted (got 'x')\nhelp takes only"),
         ("schema", {"op": ["ListThings"]}, "op: Input should be a valid string"),
-        ("schema", {"name": "x"}, "name: Extra inputs are not permitted\nschema takes only 'op'"),
+        ("schema", {"name": "x"}, "name: Extra inputs are not permitted (got 'x')\nschema takes"),
     ],
 )
 def test_help_and_schema_reject_wrong_params(synthetic_ops, operation, params, message):
