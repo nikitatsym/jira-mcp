@@ -105,9 +105,13 @@ def comment(row: dict[str, Any]) -> dict[str, Any]:
 
 def links(row: dict[str, Any]) -> list[dict[str, Any]]:
     """A link names only the other issue, as the outward or the inward one."""
-    kind = {"type": _name(row["type"])} if "type" in row else {}
+    kind = row.get("type")
+    phrases = kind if isinstance(kind, dict) else {}
     found = [
-        {"id": id_of(row)} | kind | {"direction": direction, "other_key": id_of(other, "key")}
+        {"id": id_of(row)}
+        | ({"type": _name(kind)} if "type" in row else {})
+        | {"direction": direction, "other_key": id_of(other, "key")}
+        | ({"phrase": phrases[direction]} if direction in phrases else {})
         for direction in ("outward", "inward")
         if isinstance(other := row.get(f"{direction}Issue"), dict)
     ]

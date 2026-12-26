@@ -226,7 +226,8 @@ def test_null_does_not_stand_for_an_omitted_filter(
     assert jira.requests == []
 
 
-LINK = {"id": 5, "type": {"name": "Blocks"}, "outwardIssue": {"key": "X-2"}}
+BLOCKS = {"id": "1010", "name": "Blocks", "inward": "is blocked by", "outward": "blocks"}
+LINK = {"id": 5, "type": BLOCKS, "outwardIssue": {"key": "X-2"}}
 FILE = {"id": 10, "filename": "a.txt", "size": 1, "mimeType": "text/plain", "created": "c", "author": {}}
 
 
@@ -237,10 +238,15 @@ FILE = {"id": 10, "filename": "a.txt", "size": 1, "mimeType": "text/plain", "cre
         (
             "ListIssueLinks",
             "issuelinks",
-            [LINK, {"id": "6", "type": {"name": "Relates"}, "inwardIssue": {"key": "X-3"}}],
             [
-                {"id": "5", "type": "Blocks", "direction": "outward", "other_key": "X-2"},
-                {"id": "6", "type": "Relates", "direction": "inward", "other_key": "X-3"},
+                LINK,
+                {"id": "6", "type": BLOCKS, "inwardIssue": {"key": "X-3"}},
+                {"id": "7", "type": {"name": "Relates"}, "inwardIssue": {"key": "X-4"}},
+            ],
+            [
+                {"id": "5", "type": "Blocks", "direction": "outward", "phrase": "blocks", "other_key": "X-2"},
+                {"id": "6", "type": "Blocks", "direction": "inward", "phrase": "is blocked by", "other_key": "X-3"},
+                {"id": "7", "type": "Relates", "direction": "inward", "other_key": "X-4"},
             ],
         ),
         ("ListAttachments", "attachment", [], []),

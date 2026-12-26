@@ -145,14 +145,18 @@ def test_attachment_upload_download_delete(agent: Agent, issue: str, tmp_path: P
     assert agent.call("jira_read", "ListAttachments", issue_key=issue) == []
 
 
-def test_link_create_list_delete(agent: Agent, new_issue: Callable[..., str]) -> None:
-    a, b = new_issue("link a"), new_issue("link b")
+def test_a_link_has_the_direction_that_the_help_tells(
+    agent: Agent, new_issue: Callable[..., str]
+) -> None:
+    blocker, blocked = new_issue("blocker"), new_issue("blocked")
 
     agent.call(
-        "jira_write", "CreateIssueLink", type="Relates", inward_issue=a, outward_issue=b
+        "jira_write", "CreateIssueLink", type="Blocks", inward_issue=blocker, outward_issue=blocked
     )
-    [link] = agent.call("jira_read", "ListIssueLinks", issue_key=a)
-    assert link["other_key"] == b
+    [link] = agent.call("jira_read", "ListIssueLinks", issue_key=blocker)
+    assert (link["phrase"], link["other_key"]) == ("blocks", blocked)
+    [link] = agent.call("jira_read", "ListIssueLinks", issue_key=blocked)
+    assert (link["phrase"], link["other_key"]) == ("is blocked by", blocker)
 
     agent.call("jira_delete", "DeleteIssueLink", link_id=link["id"])
-    assert agent.call("jira_read", "ListIssueLinks", issue_key=a) == []
+    assert agent.call("jira_read", "ListIssueLinks", issue_key=blocker) == []

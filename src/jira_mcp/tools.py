@@ -250,7 +250,10 @@ def get_issue_changelog(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
 
 @server.op(jira_read)
 def list_issue_links(issue_key: PathId) -> list[dict[str, Any]]:
-    """List the links of an issue to others, with the ids for DeleteIssueLink."""
+    """List the links of an issue to others, with the ids for DeleteIssueLink.
+
+    phrase says what this issue is to other_key, such as "blocks" or "is blocked by".
+    """
     issue = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "issuelinks"})
     return [link for links in short.rows_of_issue(issue, "issuelinks", short.links) for link in links]
 
@@ -686,8 +689,14 @@ def add_watcher(issue_key: PathId, account_id: AccountId):
 
 
 @server.op(jira_write)
-def create_issue_link(type: str, inward_issue: str, outward_issue: str):
-    """Link two issues. Type e.g. 'Blocks', 'Duplicate', 'Relates'."""
+def create_issue_link(
+    type: Annotated[
+        str, Field(description="Name of a link type, such as Blocks, Duplicate or Relates.")
+    ],
+    inward_issue: Annotated[str, Field(description="Key of the issue that blocks the other.")],
+    outward_issue: Annotated[str, Field(description="Key of the issue that is blocked.")],
+):
+    """Link two issues: with the type Blocks, inward_issue blocks outward_issue."""
     return get_client().post(
         "/rest/api/3/issueLink",
         json={
