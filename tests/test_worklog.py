@@ -44,6 +44,7 @@ def test_without_a_start_the_time_of_each_call_is_sent(jira: Jira, agent: Agent)
         ("2026-06-08T10:00:00-09:30", "2026-06-08T10:00:00.000-0930"),
         ("2026-06-08 10:00Z", "2026-06-08T10:00:00.000+0000"),
         ("1999-06-08T10:00:00Z", "1999-06-08T10:00:00.000+0000"),
+        ("2026-06-08T10:00:00+14:00", "2026-06-08T10:00:00.000+1400"),
     ],
 )
 def test_a_start_is_sent_as_jira_reads_it(
@@ -76,6 +77,7 @@ def test_a_start_is_sent_as_jira_reads_it(
                 "2026060810", "2026060810300", "20260608", "20260608100000",
                 # For Python 10:00, with the first 1 as what stands between the date and the time.
                 "20260608110000Z",
+                "2026-06-08T10:00:00+01:60", "2026-06-08T10:00:00-0099", "2026-06-08T10:00:00+20:00",
             )
         ),
         ({"time_spent": "1h", "started": "2026-02-30T10:00:00Z"}, "  - started - Value error, day 30 must be"),

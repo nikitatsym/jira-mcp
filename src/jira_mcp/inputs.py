@@ -84,11 +84,13 @@ def _clear_actions(actions: list[FieldAction]) -> list[FieldAction]:
 FieldActions = Annotated[list[FieldAction], Field(min_length=1), AfterValidator(_clear_actions)]
 
 
-_MOMENT = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)", re.ASCII)
+_MOMENT = re.compile(
+    r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-](0\d|1[0-4]):?[0-5]\d)", re.ASCII
+)
 
 
 def _moment(text: object) -> datetime:
-    # Pydantic takes digits for the seconds since 1970, and fromisoformat any character for the T.
+    # Pydantic takes digits for seconds since 1970; fromisoformat takes any T, and +01:60 for +02:00.
     if not isinstance(text, str) or not _MOMENT.fullmatch(text):
         raise ValueError("pass a date, a time and Z or an offset, such as 2026-06-08T10:00:00+02:00")
     return datetime.fromisoformat(text)
