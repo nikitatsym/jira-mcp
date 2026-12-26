@@ -685,8 +685,12 @@ def create_issue_link(
     type: Annotated[
         str, Field(description="Name of a link type, such as Blocks, Duplicate or Relates.")
     ],
-    inward_issue: Annotated[str, Field(description="Key of the issue that blocks the other.")],
-    outward_issue: Annotated[str, Field(description="Key of the issue that is blocked.")],
+    inward_issue: Annotated[
+        str, Field(description="Key of the issue that blocks or duplicates the other.")
+    ],
+    outward_issue: Annotated[
+        str, Field(description="Key of the issue that is blocked or duplicated.")
+    ],
 ):
     """Link two issues: with the type Blocks, inward_issue blocks outward_issue."""
     return get_client().post(
