@@ -1,4 +1,4 @@
-"""add_comment and update_comment on the wire: ADF body, visibility, a lost restriction."""
+"""Comments and worklogs on the wire: ADF body, and a restriction that Jira has to confirm."""
 
 from __future__ import annotations
 
@@ -57,12 +57,66 @@ def test_restriction_is_sent(mock_jira, write, args, method, path):
     assert json.loads(mock_jira.requests[0].content)["visibility"] == RESTRICTION
 
 
-@writes
-def test_lost_restriction_is_an_error(mock_jira, write, args, method, path):
-    mock_jira.handler(_answer())
+restricted = pytest.mark.parametrize(
+    ("operation", "params"),
+    [
+        ("AddComment", {"issue_key": "MCPT-1", "body": "internal"}),
+        ("UpdateComment", {"issue_key": "MCPT-1", "comment_id": "7", "body": "internal"}),
+        ("AddWorklog", {"issue_key": "MCPT-1", "time_spent": "1h", "comment": "internal"}),
+    ],
+)
 
-    with pytest.raises(ValueError, match="dropped 'visibility'"):
-        write(**args, body="hello", visibility=RESTRICTION)
+
+@restricted
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param({}, id="absent"),
+        pytest.param({"visibility": None}, id="null"),
+        pytest.param({"visibility": {}}, id="empty"),
+        pytest.param({"visibility": {"type": "role", "value": "Users"}}, id="other-role"),
+        pytest.param({"visibility": {**RESTRICTION, "type": "group"}}, id="other-type"),
+    ],
+)
+def test_unconfirmed_restriction_is_an_error(mock_jira, call_tool, operation, params, answer):
+    mock_jira.handler(_answer(**answer))
+
+    result = call_tool(
+        "jira_write", operation=operation, params={**params, "visibility": RESTRICTION}
+    )
+
+    assert result.is_error is True
+    text = result.content[0].text
+    assert "on MCPT-1 was saved with id 7, but Jira did not confirm its restriction" in text
+
+
+@restricted
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        (RESTRICTION, {**RESTRICTION, "identifier": "Administrators"}),
+        ({"type": "group", "identifier": "g-1"}, {"type": "group", "identifier": "g-1", "value": "x"}),
+        ({"type": "role", "value": "administrators"}, RESTRICTION),
+    ],
+)
+def test_confirmed_restriction_is_a_success(
+    mock_jira, call_tool, operation, params, asked, answer
+):
+    mock_jira.handler(_answer(visibility=answer))
+
+    result = call_tool("jira_write", operation=operation, params={**params, "visibility": asked})
+
+    assert result.is_error is False
+
+
+@restricted
+@pytest.mark.parametrize("asked", [{}, {"type": "role"}, {"value": "x"}, {"type": "all", "value": "x"}])
+def test_restriction_to_nobody_is_not_sent(mock_jira, call_tool, operation, params, asked):
+    result = call_tool("jira_write", operation=operation, params={**params, "visibility": asked})
+
+    assert result.is_error is True
+    assert "Nothing was sent" in result.content[0].text
+    assert mock_jira.requests == []
 
 
 @writes

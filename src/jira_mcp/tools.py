@@ -14,12 +14,13 @@ from .client import JiraClient
 from .prepare import (
     adf_to_text,
     build_payload,
+    check_visibility,
     ok,
     prepare_issue_fields,
     text_to_adf,
     validate_brief,
-    verify_comment,
     verify_response,
+    verify_restricted,
 )
 from .registry import ROOT, UNSET, Group, op
 
@@ -676,6 +677,7 @@ def add_comment(
     ] = UNSET,
 ):
     """Add a comment. Body is plain text (converted to ADF)."""
+    check_visibility(visibility)
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
@@ -683,7 +685,7 @@ def add_comment(
         f"/rest/api/3/issue/{issue_key}/comment",
         json=payload,
     )
-    verify_comment(received, visibility)
+    verify_restricted("comment", issue_key, received, visibility)
     return received
 
 
@@ -698,6 +700,7 @@ def update_comment(
     ] = UNSET,
 ):
     """Update an existing comment. Body is plain text (converted to ADF)."""
+    check_visibility(visibility)
     payload: dict[str, Any] = {"body": text_to_adf(body)}
     if visibility is not UNSET:
         payload["visibility"] = visibility
@@ -705,7 +708,7 @@ def update_comment(
         f"/rest/api/3/issue/{issue_key}/comment/{comment_id}",
         json=payload,
     )
-    verify_comment(received, visibility)
+    verify_restricted("comment", issue_key, received, visibility)
     return received
 
 
@@ -766,6 +769,7 @@ def add_worklog(
         raise ValueError(
             "Either time_spent or time_spent_seconds must be set."
         )
+    check_visibility(visibility)
     body: dict[str, Any] = {}
     if time_spent is not UNSET:
         body["timeSpent"] = time_spent
@@ -777,7 +781,9 @@ def add_worklog(
         body["started"] = started
     if visibility is not UNSET:
         body["visibility"] = visibility
-    return ok(get_client().post(f"/rest/api/3/issue/{issue_key}/worklog", json=body))
+    received = get_client().post(f"/rest/api/3/issue/{issue_key}/worklog", json=body)
+    verify_restricted("worklog", issue_key, received, visibility)
+    return received
 
 
 @op(jira_write)

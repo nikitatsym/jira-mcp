@@ -217,18 +217,34 @@ def verify_response(
             )
 
 
-def verify_comment(received: dict | None, visibility: Any) -> None:
-    """Raise unless the answer to a comment write is a comment that kept `visibility`."""
+def check_visibility(visibility: Any) -> None:
+    """Refuse a restriction that names nobody before Jira saves the text for everyone."""
+    if visibility is UNSET:
+        return
+    named = visibility.get("value") or visibility.get("identifier")
+    if visibility.get("type") not in ("role", "group") or not named:
+        raise ValueError(
+            "visibility must be {'type': 'role' or 'group', 'value': '<name>'}; "
+            f"got {visibility!r}. Nothing was sent."
+        )
+
+
+def verify_restricted(kind: str, issue_key: str, received: dict | None, visibility: Any) -> None:
+    """Raise unless `received` is the saved comment or worklog, restricted as asked."""
     if not received or not isinstance(received, dict):
         raise ValueError(
-            "Verify-writes: write succeeded but the response was empty or "
-            "non-dict. The comment may or may not have been saved: re-read "
-            "the comments of the issue."
+            f"Verify-writes: the answer is empty, so the {kind} on {issue_key} may "
+            "or may not have been saved: read the issue before you try again."
         )
-    if visibility is not UNSET and "visibility" not in received:
+    if visibility is UNSET:
+        return
+    got = received.get("visibility")
+    asked = {k: v for k, v in visibility.items() if k in ("type", "value", "identifier") and v}
+    if not isinstance(got, dict) or any(
+        str(got.get(k)).casefold() != str(v).casefold() for k, v in asked.items()
+    ):
         raise ValueError(
-            "API silently dropped 'visibility'. The comment was saved without "
-            "the restriction, so everyone who sees the issue can read it. "
-            "Delete the comment or restrict it again; check that the role or "
-            "group exists and that you belong to it."
+            f"The {kind} on {issue_key} was saved with id {received.get('id')}, but Jira "
+            f"did not confirm its restriction: asked for {asked}, got {got!r}. Others may "
+            "be able to read it: restrict it again or delete it, do not add it again."
         )
