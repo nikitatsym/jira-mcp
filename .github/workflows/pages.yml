@@ -1,0 +1,38 @@
+name: Pages
+
+# Publishes the package index and the setup page again from the releases that exist, for when a
+# release was made but its last steps failed.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, without the v, whose wheel the index must have
+        required: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Prepare Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/build_index.py "jira_mcp-${VERSION}-py3-none-any.whl" _site/simple/jira-mcp
+          cp docs/index.html _site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/deploy-pages@v4
+        id: deployment
