@@ -552,8 +552,9 @@ def create_issue(
     """Create an issue, then compare its summary, priority, assignee, reporter, parent, due date,
     labels, components and versions with what was sent.
 
-    Of a description, an environment and custom fields it is only checked that Jira shows them. The
-    project, the issue type and a user that Jira picks itself are not checked.
+    Of a description and an environment it is only checked that Jira does not show them empty, of
+    custom fields that it shows them. The project, the issue type and a user that Jira picks itself
+    are not checked.
     """
     named = {
         "project": project_key,

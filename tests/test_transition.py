@@ -279,6 +279,7 @@ def test_an_unclear_change_is_refused_before_any_request(
             "resolution was to be None and is 'Done'",
         ),
         ({"fields": {"customfield_1": 1}}, {}, "customfield_1 is missing"),
+        ({"fields": {"environment": adf("a")}}, {"environment": None}, "environment was to have a text and is empty"),
     ],
 )
 def test_a_field_that_jira_has_not_taken_is_an_error_after_the_transition(

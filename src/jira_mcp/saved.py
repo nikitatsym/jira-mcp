@@ -38,14 +38,16 @@ def fields_of(issue: dict[str, Any]) -> dict[str, Any]:
 def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> list[str]:
     """Refuse an issue that lacks a field or shows another value than the one sent.
 
-    A value that Jira may rewrite, such as a long text or that of a custom field, is not compared.
-    The result is the names of the fields that were compared.
+    A value that Jira may rewrite, such as a long text or that of a custom field, is not compared,
+    only a long text must not be gone. The result is the names of the fields that were compared.
     """
     fields = fields_of(issue)
     matched, wrong = [], []
     for name, sent in asked.items():
         if name not in fields:
             wrong.append(f"{name} is missing")
+        elif name in _LONG_TEXTS and _has_text(sent) and not _has_text(fields[name]):
+            wrong.append(f"{name} was to have a text and is empty")
         elif not _is_clear(name, sent):
             continue
         elif difference := _difference(name, sent, fields[name]):
@@ -67,6 +69,10 @@ def _is_clear(name: str, sent: Any) -> bool:
     if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
         return False
     return _comparable(name, sent) is not _UNCLEAR
+
+
+def _has_text(document: Any) -> bool:
+    return document is not None and bool(plain_text(document).strip())
 
 
 def _is_cleared(text: Any) -> bool:

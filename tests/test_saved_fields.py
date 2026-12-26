@@ -5,6 +5,7 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import Agent, Jira
+from test_create_issue import adf
 
 ISSUE = "/rest/api/3/issue/X-1"
 
@@ -41,11 +42,10 @@ def shows(jira: Jira, fields: dict[str, Any]) -> None:
         ({"components": ["web", "API", "web"]}, {"components": [{"id": "1", "name": "api"}, {"name": "web"}]}),
         ({"fix_versions": ["1.0"]}, {"fixVersions": [{"id": "5", "name": "1.0", "released": False}]}),
         ({"affects_versions": []}, {"versions": []}),
-        (
-            {"description": "<brief>a</brief>"},
-            {"description": {"version": 1, "type": "doc", "content": []}},
-        ),
-        ({"environment": "a"}, {"environment": {"version": 1, "type": "doc", "content": []}}),
+        ({"description": "<brief>a</brief>"}, {"description": {"type": "doc", "content": [{"type": "rule"}]}}),
+        ({"environment": "a"}, {"environment": adf("b")}),
+        ({"environment": " "}, {"environment": {"version": 1, "type": "doc", "content": []}}),
+        ({"environment": ""}, {"environment": None}),
         ({"environment": None}, {"environment": None}),
         ({"environment": None}, {"environment": {"version": 1, "type": "doc", "content": []}}),
         ({"custom_fields": {"customfield_1": "X-9"}}, {"customfield_1": {"rewritten": True}}),
@@ -78,6 +78,13 @@ def test_what_jira_may_rewrite_is_no_error(
             "environment was to be None and is not",
         ),
         ({"environment": None}, {"environment": {"type": "doc"}}, "environment was to be None and is not"),
+        *(
+            (params, {name: empty}, f"{name} was to have a text and is empty")
+            for name, params in (
+                ("description", {"description": "<brief>a</brief>"}), ("environment", {"environment": "a"}),
+            )
+            for empty in (None, {"version": 1, "type": "doc", "content": []}, adf(""), adf(" "))
+        ),
         ({"labels": ["a"]}, {"labels": ["A"]}, "labels was to be ['a'] and is ['A']"),
         ({"labels": []}, {"labels": ["a"]}, "labels was to be [] and is ['a']"),
         ({"due_date": "2027-01-15"}, {"duedate": "2027-01-16"}, "was to be '2027-01-15' and is '2027-01-16'"),
