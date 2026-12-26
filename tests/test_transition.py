@@ -141,6 +141,10 @@ def test_after_an_unknown_outcome_the_hint_names_what_was_sent(
 
 
 def test_values_as_jira_takes_them_are_no_error(jira: Jira, agent: Agent) -> None:
-    jira.on(*READ, {"fields": {"priority": {"id": "2", "name": "High"}, "resolution": {"name": "Done"}}})
-    fields = {"priority": {"id": "2"}}
+    shown = {
+        "priority": {"id": "2", "name": "High"}, "components": [{"id": "1", "name": "api"}],
+        "parent": {"key": "X-3"}, "resolution": {"name": "Done"},
+    }
+    jira.on(*READ, {"fields": shown})
+    fields = {"priority": {"id": "2"}, "components": [{"id": "1"}], "parent": {"key": 3}}
     agent.call("jira_execute", "TransitionIssue", **PARAMS, resolution="done", fields=fields)

@@ -500,7 +500,11 @@ def create_issue(
     affects_versions: AffectsVersions = UNSET,
     custom_fields: CustomFields = UNSET,
 ) -> dict[str, Any]:
-    """Create an issue, and check that it has the fields as they were sent."""
+    """Create an issue, then compare its summary, priority, assignee, reporter, parent, due date,
+    labels, components and versions with what was sent.
+
+    Of the other fields it is only checked that Jira shows them: look at those that matter.
+    """
     if description is not UNSET:
         require_brief(description, get_client().brief_max)
     named = {
@@ -582,7 +586,7 @@ def update_issue(
         json={"fields": fields},
         look=look,
     )
-    with explained(lambda _: f"Jira has carried out the rest of the update. See {look}"):
+    with explained(lambda _: f"Jira has accepted the update, but not confirmed all of it. See {look}"):
         check_fields(fields, received)
     return received
 

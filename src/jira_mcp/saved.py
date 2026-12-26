@@ -10,6 +10,20 @@ from .inputs import Visibility
 _UNCLEAR = object()
 """A value that cannot be compared, such as a priority by its id where the answer is to have a name."""
 
+_TOLD_BY = {
+    "priority": "name",
+    "resolution": "name",
+    "assignee": "accountId",
+    "reporter": "accountId",
+    "parent": "key",
+    "components": "name",
+    "fixVersions": "name",
+    "versions": "name",
+}
+"""What tells the values of a field from one another."""
+
+_LISTS = ("components", "fixVersions", "versions")
+
 
 def fields_of(issue: dict[str, Any]) -> dict[str, Any]:
     fields = issue.get("fields")
@@ -19,24 +33,17 @@ def fields_of(issue: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> None:
-    """Refuse an issue that has not all fields as they were sent.
+    """Refuse an issue that lacks a field or shows another value than the one sent.
 
-    Jira rewrites texts in its document format and the values of many custom fields, so of these
-    only the presence is checked.
+    A value that Jira may rewrite, such as a long text or that of a custom field, is not compared.
     """
     fields = fields_of(issue)
     wrong = []
     for name, sent in asked.items():
         if name not in fields:
             wrong.append(f"{name} is missing")
-            continue
-        want, got = _comparable(name, sent), _comparable(name, fields[name])
-        if want is _UNCLEAR:
-            continue
-        if got is _UNCLEAR:
-            raise ValueError(f"the answer has a {name} that cannot be read")
-        if _folded(name, want) != _folded(name, got):
-            wrong.append(f"{name} was to be {want!r} and is {got!r}")
+        elif difference := _difference(name, sent, fields[name]):
+            wrong.append(f"{name} {difference}")
     if wrong:
         raise ToolError(
             f"Jira has not taken all fields: {'; '.join(wrong)}. Is the field on the screen of the "
@@ -44,26 +51,53 @@ def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> None:
         )
 
 
-def _comparable(name: str, value: Any) -> Any:
-    if name == "duedate":
-        return value
-    if name == "summary" and isinstance(value, str):
-        return value.strip()
-    if name == "labels" and isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return sorted(set(value))
-    key = {"priority": "name", "resolution": "name", "assignee": "accountId"}.get(name)
-    if key is None:
-        return _UNCLEAR
-    if value is None:
+def _difference(name: str, sent: Any, shown: Any) -> str | None:
+    """How the value shown differs from the one sent; None also if that cannot be told."""
+    if name in ("description", "environment"):
+        return "was to be None and is not" if sent is None and shown is not None else None
+    # In these cases Jira picks the user.
+    if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
         return None
-    # For the assignee -1 Jira picks one.
-    found = value.get(key, _UNCLEAR) if isinstance(value, dict) else _UNCLEAR
-    return _UNCLEAR if found == "-1" else found
+    want, got = _comparable(name, sent), _comparable(name, shown)
+    if want is _UNCLEAR:
+        return None
+    if got is _UNCLEAR:
+        raise ValueError(f"the answer has a {name} that cannot be read")
+    same = _folded(want) == _folded(got) if _TOLD_BY.get(name) in ("name", "key") else want == got
+    return None if same else f"was to be {want!r} and is {got!r}"
 
 
-def _folded(name: str, value: Any) -> Any:
-    """Jira may find a name whatever its case."""
-    return value.casefold() if name in ("priority", "resolution") and value else value
+def _comparable(name: str, value: Any) -> Any:
+    key = _TOLD_BY.get(name)
+    if name in _LISTS:
+        return _texts([_part(row, key) for row in value]) if isinstance(value, list) else _UNCLEAR
+    if name == "labels":
+        return _texts(value)
+    if name == "summary":
+        return value.strip() if isinstance(value, str) else _UNCLEAR
+    if value is None and (key or name == "duedate"):
+        return None
+    if name == "duedate":
+        return value if isinstance(value, str) else _UNCLEAR
+    return _part(value, key)
+
+
+def _texts(value: Any) -> Any:
+    """Neither the order nor how often one is named counts."""
+    clear = isinstance(value, list) and all(isinstance(text, str) for text in value)
+    return sorted(set(value)) if clear else _UNCLEAR
+
+
+def _part(value: Any, key: str | None) -> Any:
+    found = value.get(key) if isinstance(value, dict) else None
+    return found if isinstance(found, str) else _UNCLEAR
+
+
+def _folded(value: str | list[str] | None) -> Any:
+    """Jira may find a name or a key whatever its case."""
+    if isinstance(value, list):
+        return {text.casefold() for text in value}
+    return value and value.casefold()
 
 
 def id_of(thing: dict[str, Any], name: str = "id") -> str:

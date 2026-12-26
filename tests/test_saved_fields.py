@@ -14,7 +14,7 @@ PARAMS = {
 }
 STATE = {
     "CreateIssue": "Issue X-1 was created, do not create it again",
-    "UpdateIssue": "Jira has carried out the rest of the update. See jira_read(",
+    "UpdateIssue": "Jira has accepted the update, but not confirmed all of it. See jira_read(",
 }
 writes = pytest.mark.parametrize("operation", PARAMS)
 
@@ -36,8 +36,14 @@ def _shows(jira: Jira, fields: dict[str, Any]) -> None:
         # Jira picks one.
         ({"assignee": "-1"}, {"assignee": {"accountId": "the-default"}}),
         ({"reporter": None}, {"reporter": {"accountId": "the-default"}}),
+        ({"reporter": "a-1"}, {"reporter": {"accountId": "a-1", "displayName": "Jane"}}),
         ({"labels": ["b", "a", "b"]}, {"labels": ["a", "b"]}),
+        ({"components": ["web", "API", "web"]}, {"components": [{"id": "1", "name": "api"}, {"name": "web"}]}),
+        ({"fix_versions": ["1.0"]}, {"fixVersions": [{"id": "5", "name": "1.0", "released": False}]}),
+        ({"affects_versions": []}, {"versions": []}),
+        ({"description": "a"}, {"description": {"version": 1, "type": "doc", "content": []}}),
         ({"environment": "a"}, {"environment": {"version": 1, "type": "doc", "content": []}}),
+        ({"environment": None}, {"environment": None}),
         ({"custom_fields": {"customfield_1": "X-9"}}, {"customfield_1": {"rewritten": True}}),
     ],
 )
@@ -58,6 +64,12 @@ def test_what_jira_may_rewrite_is_no_error(
         ({"priority": None}, {"priority": {"name": "Low"}}, "priority was to be None and is 'Low'"),
         ({"assignee": "a-1"}, {"assignee": {"accountId": "a-2"}}, "assignee was to be 'a-1' and is 'a-2'"),
         ({"assignee": None}, {"assignee": {"accountId": "a-2"}}, "assignee was to be None and is 'a-2'"),
+        ({"reporter": "a-1"}, {"reporter": {"accountId": "a-2"}}, "reporter was to be 'a-1' and is 'a-2'"),
+        ({"reporter": "a-1"}, {"reporter": None}, "reporter was to be 'a-1' and is None"),
+        ({"components": []}, {"components": [{"name": "api"}]}, "components was to be [] and is ['api']"),
+        ({"fix_versions": ["1.0"]}, {"fixVersions": []}, "fixVersions was to be ['1.0'] and is []"),
+        ({"affects_versions": ["1"]}, {"versions": [{"name": "2"}]}, "versions was to be ['1'] and is ['2']"),
+        ({"environment": None}, {"environment": {"type": "doc"}}, "environment was to be None and is not"),
         ({"labels": ["a"]}, {"labels": ["A"]}, "labels was to be ['a'] and is ['A']"),
         ({"labels": []}, {"labels": ["a"]}, "labels was to be [] and is ['a']"),
         ({"due_date": "2027-01-15"}, {"duedate": "2027-01-16"}, "was to be '2027-01-15' and is '2027-01-16'"),
@@ -76,9 +88,43 @@ def test_another_value_than_the_one_sent_is_an_error(
     assert STATE[operation] in text
 
 
+def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Agent) -> None:
+    child = {**PARAMS["CreateIssue"], "parent_key": "x-3"}
+    _shows(jira, {"parent": {"id": "3", "key": "X-3"}})
+    agent.call("jira_write", "CreateIssue", **child)
+    for parent, shown in ((None, "None"), ({"key": "X-4"}, "'X-4'")):
+        _shows(jira, {"parent": parent})
+        text = agent.refusal("jira_write", "CreateIssue", **child)
+        assert f"parent was to be 'x-3' and is {shown}" in text
+        assert STATE["CreateIssue"] in text
+
+    _shows(jira, {"description": {"type": "doc"}})
+    text = agent.refusal("jira_write", "UpdateIssue", **PARAMS["UpdateIssue"], description=None)
+    assert "description was to be None and is not" in text
+
+
 @writes
-def test_a_value_that_cannot_be_read_is_a_crash(jira: Jira, agent: Agent, operation: str) -> None:
-    _shows(jira, {"priority": "High"})
-    text = agent.crash("jira_write", operation, **PARAMS[operation], priority="High")
-    assert "the answer has a priority that cannot be read" in text
+@pytest.mark.parametrize(
+    ("params", "shown"),
+    [
+        ({}, {"summary": 5}),
+        ({"priority": "High"}, {"priority": "High"}),
+        ({"priority": "High"}, {"priority": {"name": 123}}),
+        ({"priority": None}, {"priority": {"name": None}}),
+        ({"assignee": None}, {"assignee": {"accountId": None}}),
+        ({"reporter": "a-1"}, {"reporter": {}}),
+        ({"due_date": None}, {"duedate": {}}),
+        ({"labels": ["a"]}, {"labels": [1]}),
+        ({"components": []}, {"components": None}),
+        ({"components": ["a"]}, {"components": ["a"]}),
+        ({"fix_versions": ["1"]}, {"fixVersions": [{"name": 1}]}),
+    ],
+)
+def test_a_value_that_cannot_be_read_is_a_crash(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any]
+) -> None:
+    _shows(jira, shown)
+    text = agent.crash("jira_write", operation, **PARAMS[operation], **params)
+    [name] = shown
+    assert f"ValueError: the answer has a {name} that cannot be read" in text
     assert STATE[operation] in text
