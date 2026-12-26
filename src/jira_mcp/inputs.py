@@ -1,8 +1,9 @@
 """Types of params that have rules of their own; what breaks one is refused before any request."""
 
+from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict
 
-from pydantic import AfterValidator, ConfigDict, Field, with_config
+from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, with_config
 
 # For what goes into a path, where ".." or a slash would lead to another endpoint: with ".." for the
 # id, the deletion of a comment would delete the issue.
@@ -47,3 +48,13 @@ def _one_target(visibility: Visibility) -> Visibility:
 
 
 OnlyFor = Annotated[Visibility, AfterValidator(_one_target)]
+
+
+def _of_this_century(moment: datetime) -> datetime:
+    # Pydantic counts a text of digits from 1970, so that 20260608 would be a day of that year.
+    if not 2000 <= moment.year < 2100:
+        raise ValueError(f"this is the year {moment.year}; write it as 2026-06-08T10:00:00+02:00")
+    return moment
+
+
+Moment = Annotated[AwareDatetime, AfterValidator(_of_this_century)]

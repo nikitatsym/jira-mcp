@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 
 from mcp_plinth import UNSET, ToolError, Unset
@@ -46,6 +47,11 @@ def _texts(node: Any) -> list[str]:
         return []
     own = [node["text"]] if node.get("type") == "text" else []
     return own + _texts(node.get("content"))
+
+
+def jira_time(moment: datetime) -> str:
+    """Jira takes no time without milliseconds, nor an offset with a colon."""
+    return f"{moment:%Y-%m-%dT%H:%M:%S}.{moment.microsecond // 1000:03}{moment:%z}"
 
 
 def _by_name(names: list[str]) -> list[dict[str, str]]:

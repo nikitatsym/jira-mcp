@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Annotated, Any
 
@@ -11,9 +12,9 @@ from pydantic import Field
 
 from .client import JiraClient
 from .config import Settings
-from .inputs import AccountId, OnlyFor, PathId
+from .inputs import AccountId, Moment, OnlyFor, PathId
 from .outcome import explained
-from .prepare import adf_to_text, issue_fields, require_brief, text_to_adf
+from .prepare import adf_to_text, issue_fields, jira_time, require_brief, text_to_adf
 from .saved import check_fields, check_text, fields_of, refuse_if_restricted
 
 server = Server("jira", settings=Settings, client=JiraClient)
@@ -778,43 +779,30 @@ def create_issue_link(type: str, inward_issue: str, outward_issue: str):
 def add_worklog(
     issue_key: PathId,
     time_spent: Annotated[
-        str | None | Unset,
-        Field(description="Jira format e.g. '2h 30m', '1d'. Mutually exclusive with time_spent_seconds — passing both is rejected (Jira would silently pick one)."),
+        str | Unset, Field(pattern=r"\S", description="As Jira writes it, such as 2h 30m or 1d.")
     ] = UNSET,
-    time_spent_seconds: Annotated[
-        int | None | Unset,
-        Field(description="Integer seconds. Mutually exclusive with time_spent."),
-    ] = UNSET,
-    comment: Annotated[
-        str | None | Unset,
-        Field(description="Plain text (converted to ADF)."),
-    ] = UNSET,
+    time_spent_seconds: Annotated[int | Unset, Field(gt=0)] = UNSET,
+    comment: PlainText | Unset = UNSET,
     started: Annotated[
-        str | None | Unset,
-        Field(description="ISO timestamp e.g. '2026-06-08T10:00:00.000+0000'. Defaults to now if omitted."),
+        Moment | Unset,
+        Field(
+            description="When the work began, with an offset, such as 2026-06-08T10:00:00+02:00; "
+            "if omitted, now."
+        ),
     ] = UNSET,
     visibility: Restriction = UNSET,
 ) -> dict[str, Any]:
-    """Add a worklog entry. Pass exactly one of time_spent or time_spent_seconds."""
-    if time_spent is not UNSET and time_spent_seconds is not UNSET:
-        raise ToolError(
-            "Pass exactly one of time_spent (Jira format e.g. '2h 30m') or "
-            "time_spent_seconds (int) — Jira accepts only one and silently "
-            "picks one when both are sent."
-        )
-    if time_spent is UNSET and time_spent_seconds is UNSET:
-        raise ToolError(
-            "Either time_spent or time_spent_seconds must be set."
-        )
-    body: dict[str, Any] = {}
+    """Log work on an issue. Pass exactly one of time_spent and time_spent_seconds."""
+    if (time_spent is UNSET) == (time_spent_seconds is UNSET):
+        raise ToolError("Nothing was sent: pass exactly one of time_spent and time_spent_seconds.")
+    # Jira needs the time, though its specification says so only in the description of the field.
+    body: dict[str, Any] = {"started": jira_time(datetime.now(UTC) if started is UNSET else started)}
     if time_spent is not UNSET:
         body["timeSpent"] = time_spent
     if time_spent_seconds is not UNSET:
         body["timeSpentSeconds"] = time_spent_seconds
-    if comment is not UNSET and isinstance(comment, str):
+    if comment is not UNSET:
         body["comment"] = text_to_adf(comment)
-    if started is not UNSET:
-        body["started"] = started
     if visibility is not UNSET:
         body["visibility"] = visibility
     look = _read_page(issue_key, "worklog")
