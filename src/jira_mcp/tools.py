@@ -10,19 +10,26 @@ import httpx2
 from mcp_plinth import ROOT, UNSET, APIError, InputFile, Server, ToolError, Unset
 from pydantic import Field
 
+from . import short
 from .client import JiraClient
 from .config import Settings
-from .inputs import AccountId, FieldActions, Moment, OnlyFor, PathId
+from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId
 from .outcome import explained
 from .prepare import (
-    adf_to_text,
     issue_fields,
     jira_time,
     require_brief,
     text_to_adf,
     transition_changes,
 )
-from .saved import check_fields, check_text, fields_of, refuse_if_restricted
+from .saved import (
+    check_attached,
+    check_fields,
+    check_text,
+    fields_of,
+    id_of,
+    refuse_if_restricted,
+)
 
 server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
@@ -58,96 +65,6 @@ def _assignee(issue: dict[str, Any]) -> str | None:
     return account_id
 
 
-# ── Slim helpers ──────────────────────────────────────────────────────
-
-_SLIM_ISSUE_FIELDS = {
-    "key", "summary", "status", "priority", "assignee", "issuetype", "updated", "labels",
-}
-
-_SLIM_PROJECT_FIELDS = {"key", "name", "projectTypeKey", "style"}
-
-_SLIM_BOARD_FIELDS = {"id", "name", "type"}
-
-_SLIM_ATTACHMENT_FIELDS = {"id", "filename", "mimeType", "size", "created"}
-
-_SLIM_USER_FIELDS = {"accountId", "displayName", "emailAddress", "active"}
-
-
-def _slim(item: dict, fields: set) -> dict:
-    return {k: v for k, v in item.items() if k in fields}
-
-
-def _slim_list(items: list, fields: set) -> list:
-    return [_slim(i, fields) for i in items if isinstance(i, dict)]
-
-
-def _slim_issue(issue: dict) -> dict:
-    """Extract slim fields from a Jira issue (fields are nested)."""
-    fields = issue.get("fields", {})
-    result: dict = {"key": issue.get("key")}
-    for f in ("summary", "updated", "labels"):
-        if f in fields:
-            result[f] = fields[f]
-    for f in ("status", "priority", "issuetype"):
-        val = fields.get(f)
-        if val is None:
-            result[f] = None
-        elif isinstance(val, dict):
-            result[f] = val.get("name")
-    assignee = fields.get("assignee")
-    if assignee is None:
-        result["assignee"] = None
-    elif isinstance(assignee, dict):
-        result["assignee"] = assignee.get("displayName")
-    return result
-
-
-def _slim_comment(comment: dict) -> dict:
-    """Slim a comment: id, author name, dates, body as plain text (first 200 chars)."""
-    result: dict = {"id": comment.get("id")}
-    author = comment.get("author")
-    result["author"] = author.get("displayName") if isinstance(author, dict) else None
-    for f in ("created", "updated"):
-        result[f] = comment.get(f)
-    body = comment.get("body")
-    if body:
-        result["body"] = adf_to_text(body)[:200]
-    else:
-        result["body"] = None
-    return result
-
-
-def _slim_issues(page: dict[str, Any]) -> dict[str, Any]:
-    if "issues" in page:
-        page["issues"] = [_slim_issue(issue) for issue in page["issues"]]
-    return page
-
-
-def _clean_issue(issue: dict) -> None:
-    """Remove noise from a full issue response (in-place)."""
-    fields = issue.get("fields")
-    if not isinstance(fields, dict):
-        return
-    to_drop = [k for k, v in fields.items() if k.startswith("customfield_") and v is None]
-    for k in to_drop:
-        del fields[k]
-    fields.pop("worklog", None)
-    comment_data = fields.get("comment")
-    if isinstance(comment_data, dict) and "comments" in comment_data:
-        comment_data["comments"] = [_slim_comment(c) for c in comment_data["comments"]]
-    _strip_avatars(fields)
-
-
-def _strip_avatars(obj):
-    if isinstance(obj, dict):
-        obj.pop("avatarUrls", None)
-        for v in obj.values():
-            _strip_avatars(v)
-    elif isinstance(obj, list):
-        for item in obj:
-            _strip_avatars(item)
-
-
 def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
     """The body, which has to have `size` bytes: an error here leaves no file and no link."""
     path = response.request.url.path
@@ -164,9 +81,8 @@ def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
         raise APIError(200, "GET", path, f"got {more}the {size} bytes that the attachment has")
 
 
-def _fields_csv(payload: dict) -> str:
-    """CSV of wire-keys from a prepared field payload — for ?fields= queries."""
-    return ",".join(sorted(payload.keys()))
+def _fields_csv(fields: dict[str, Any]) -> str:
+    return ",".join(sorted(fields))
 
 
 # ── Groups ────────────────────────────────────────────────────────────
@@ -181,6 +97,11 @@ operation="$schema", params={"op": "<OpName>"} describes one operation in full, 
 
 Example: """
 
+_LOOK_FIRST = """
+
+If a call ends without an answer, such as by the timeout of the client, Jira may still make the
+change: look before you repeat it."""
+
 jira_read = server.group(
     "jira_read",
     "Read from Jira: issues, comments, attachments, projects, boards, users. Changes nothing."
@@ -191,6 +112,7 @@ jira_read = server.group(
 jira_write = server.group(
     "jira_write",
     "Create and update things in Jira: issues, comments, links, worklogs, attachments."
+    + _LOOK_FIRST
     + _USAGE
     + 'jira_write(operation="$CreateIssue", params={"project_key": "PROJ", "issue_type": "Task", '
     '"summary": "Fix login bug"})',
@@ -199,6 +121,7 @@ jira_write = server.group(
 jira_execute = server.group(
     "jira_execute",
     "Move an issue in Jira through its workflow, and assign or unassign it."
+    + _LOOK_FIRST
     + _USAGE
     + 'jira_execute(operation="$TransitionIssue", params={"issue_key": "PROJ-1", '
     '"transition_id": "31"})',
@@ -207,6 +130,7 @@ jira_execute = server.group(
 jira_delete = server.group(
     "jira_delete",
     "Delete things in Jira for good: issues, comments, links, worklogs, attachments."
+    + _LOOK_FIRST
     + _USAGE
     + 'jira_delete(operation="$DeleteIssue", params={"issue_key": "PROJ-123"})',
 )
@@ -224,27 +148,36 @@ def jira_version() -> dict[str, Any]:
 # ── Read operations ──────────────────────────────────────────────────
 
 
+Limit = Annotated[
+    int, Field(description="Rows to get at most. total or isLast in the answer tells if there are more.")
+]
+
+
 @server.op(jira_read)
 def search_issues(
     jql: str,
-    limit: int = 20,
-    next_page_token: str | Unset = UNSET,
+    limit: Limit = 20,
+    next_page_token: Annotated[
+        str | Unset, Field(description="nextPageToken of the page before, with the same jql.")
+    ] = UNSET,
     fields: Annotated[
         str | Unset,
-        Field(description="Comma-separated wire field names to fetch. Override the default slim set. When set, the response is returned as-is without the slim-issue transform."),
+        Field(
+            description="Fields to get, by their id and with commas. With it the issues come as "
+            "Jira sends them, without it as short rows."
+        ),
     ] = UNSET,
-):
-    """Search issues using JQL. Paginate with next_page_token from response nextPageToken."""
-    explicit_fields = fields is not UNSET
-    fields_str = fields if explicit_fields else ",".join(_SLIM_ISSUE_FIELDS)
-    params: dict = {"jql": jql, "maxResults": limit, "fields": fields_str}
+) -> dict[str, Any]:
+    """Search issues with JQL, page by page.
+
+    A new or changed issue is found only after a while.
+    """
+    params: dict[str, Any] = {"jql": jql, "maxResults": limit}
+    params["fields"] = short.ISSUE_FIELDS if fields is UNSET else fields
     if next_page_token is not UNSET:
         params["nextPageToken"] = next_page_token
-    data = get_client().get(
-        "/rest/api/3/search/jql",
-        params=params,
-    )
-    return data if explicit_fields else _slim_issues(data)
+    found = get_client().get("/rest/api/3/search/jql", params=params)
+    return short.page(found, "issues", short.issue) if fields is UNSET else found
 
 
 @server.op(jira_read)
@@ -252,244 +185,204 @@ def get_issue(
     issue_key: PathId,
     fields: Annotated[
         str | Unset,
-        Field(description="Comma-separated wire field names. Override the default full fetch. When set, the slim/clean transform is skipped so the caller receives exactly what they asked for."),
+        Field(
+            description="Fields to get, by their id and with commas. With it they come as Jira "
+            "sends them, without it all but the worklog and empty custom fields."
+        ),
     ] = UNSET,
     expand: Annotated[
         str | Unset,
-        Field(description="Comma-separated expand directives (e.g. 'names,renderedFields,changelog'). Pass-through to Jira."),
+        Field(description="What else Jira is to add, with commas: names, renderedFields, changelog."),
     ] = UNSET,
-):
-    """Get full detail of a specific issue."""
-    explicit_fields = fields is not UNSET
-    params: dict = {}
-    if explicit_fields:
+) -> dict[str, Any]:
+    """Get an issue, with the first 200 characters of its comments.
+
+    fields="comment" gets them whole and fields="worklog" the worklog, both only a page: total is
+    the number of all.
+    """
+    params: dict[str, Any] = {}
+    if fields is not UNSET:
         params["fields"] = fields
     if expand is not UNSET:
         params["expand"] = expand
-    data = get_client().get(f"/rest/api/3/issue/{issue_key}", params=params)
-    if not explicit_fields and isinstance(data, dict):
-        _clean_issue(data)
-    return data
+    issue = get_client().get(f"/rest/api/3/issue/{issue_key}", params=params)
+    return short.clean(issue) if fields is UNSET else issue
 
 
 @server.op(jira_read)
-def get_issue_comments(issue_key: PathId, limit: int = 20):
-    """Get comments on an issue."""
-    data = get_client().get(
-        f"/rest/api/3/issue/{issue_key}/comment",
-        params={"maxResults": limit},
+def get_issue_comments(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
+    """Get the first comments of an issue, with the first 200 characters of each.
+
+    truncated marks a longer one: GetIssue with fields="comment" gets those of its page whole. If
+    total is more than what is shown, the others cannot be listed here: raise limit or look in Jira.
+    """
+    found = get_client().get(
+        f"/rest/api/3/issue/{issue_key}/comment", params={"maxResults": limit}
     )
-    if isinstance(data, dict) and "comments" in data:
-        data["comments"] = [_slim_comment(c) for c in data["comments"]]
-    return data
+    return short.page(found, "comments", short.comment)
 
 
 @server.op(jira_read)
-def get_issue_transitions(issue_key: PathId):
-    """Get available status transitions for an issue."""
+def get_issue_transitions(issue_key: PathId) -> dict[str, Any]:
+    """Get the transitions that an issue offers now, with their ids."""
     return get_client().get(f"/rest/api/3/issue/{issue_key}/transitions")
 
 
 @server.op(jira_read)
-def get_issue_watchers(issue_key: PathId):
-    """Get watchers of an issue."""
-    data = get_client().get(f"/rest/api/3/issue/{issue_key}/watchers")
-    if isinstance(data, dict) and "watchers" in data:
-        data["watchers"] = _slim_list(data["watchers"], _SLIM_USER_FIELDS)
-    return data
+def get_issue_watchers(issue_key: PathId) -> dict[str, Any]:
+    """Get the watchers of an issue. An account that may not see who they are gets only watchCount."""
+    found = get_client().get(f"/rest/api/3/issue/{issue_key}/watchers")
+    return short.page(found, "watchers", short.user) if "watchers" in found else found
 
 
 @server.op(jira_read)
-def get_issue_changelog(issue_key: PathId, limit: int = 20):
-    """Get history of field changes on an issue."""
-    data = get_client().get(
-        f"/rest/api/3/issue/{issue_key}/changelog",
-        params={"maxResults": limit},
+def get_issue_changelog(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
+    """Get the first changes of the fields of an issue."""
+    found = get_client().get(
+        f"/rest/api/3/issue/{issue_key}/changelog", params={"maxResults": limit}
     )
-    if isinstance(data, dict):
-        _strip_avatars(data)
-    return data
+    changes: dict[str, Any] = short.without_avatars(found)
+    return changes
 
 
 @server.op(jira_read)
-def list_issue_links(issue_key: PathId):
-    """List issue links. Slim shape {id, type, direction, other_key} for DeleteIssueLink discovery."""
-    data = get_client().get(
-        f"/rest/api/3/issue/{issue_key}",
-        params={"fields": "issuelinks"},
-    )
-    links = data.get("fields", {}).get("issuelinks") if isinstance(data, dict) else None
-    if not isinstance(links, list):
-        return []
-    out: list[dict] = []
-    for link in links:
-        if not isinstance(link, dict):
-            continue
-        link_type = link.get("type", {}).get("name") if isinstance(link.get("type"), dict) else None
-        inward = link.get("inwardIssue")
-        outward = link.get("outwardIssue")
-        if isinstance(outward, dict):
-            out.append({
-                "id": link.get("id"),
-                "type": link_type,
-                "direction": "outward",
-                "other_key": outward.get("key"),
-            })
-        if isinstance(inward, dict):
-            out.append({
-                "id": link.get("id"),
-                "type": link_type,
-                "direction": "inward",
-                "other_key": inward.get("key"),
-            })
-    return out
+def list_issue_links(issue_key: PathId) -> list[dict[str, Any]]:
+    """List the links of an issue to others, with the ids for DeleteIssueLink."""
+    issue = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "issuelinks"})
+    return [link for links in short.rows_of_issue(issue, "issuelinks", short.links) for link in links]
 
 
 @server.op(jira_read)
-def list_projects(limit: int = 20):
-    """List all accessible projects."""
-    data = get_client().get(
-        "/rest/api/3/project/search",
-        params={"maxResults": limit},
-    )
-    if isinstance(data, dict) and "values" in data:
-        data["values"] = _slim_list(data["values"], _SLIM_PROJECT_FIELDS)
-    return data
+def list_projects(limit: Limit = 20) -> dict[str, Any]:
+    """List the first projects that this account sees, at most 100."""
+    found = get_client().get("/rest/api/3/project/search", params={"maxResults": limit})
+    return short.page(found, "values", short.project)
 
 
 @server.op(jira_read)
-def get_project(project_key: PathId):
+def get_project(project_key: PathId) -> dict[str, Any]:
     """Get full detail of a project."""
     return get_client().get(f"/rest/api/3/project/{project_key}")
 
 
 @server.op(jira_read)
-def list_statuses():
+def list_statuses() -> list[dict[str, Any]]:
     """List all issue statuses."""
-    data = get_client().get_list("/rest/api/3/status")
-    return [{"id": s.get("id"), "name": s.get("name"),
-             "category": s.get("statusCategory", {}).get("name")}
-            for s in data if isinstance(s, dict)]
+    return short.rows(get_client().get_list("/rest/api/3/status"), "statuses", short.status)
 
 
 @server.op(jira_read)
-def list_priorities():
+def list_priorities() -> list[Any]:
     """List all issue priorities."""
     return get_client().get_list("/rest/api/3/priority")
 
 
 @server.op(jira_read)
-def list_fields():
-    """List all fields including custom fields."""
-    data = get_client().get_list("/rest/api/3/field")
-    return [{"id": f.get("id"), "name": f.get("name"), "custom": f.get("custom")}
-            for f in data if isinstance(f, dict)]
+def list_fields() -> list[dict[str, Any]]:
+    """List all fields of issues with their ids, custom fields too."""
+    return short.rows(get_client().get_list("/rest/api/3/field"), "fields", short.field)
 
 
 @server.op(jira_read)
-def list_issue_types(project_key: PathId):
-    """List issue types available in a project."""
-    return get_client().get(
-        f"/rest/api/3/issue/createmeta/{project_key}/issuetypes"
+def list_issue_types(project_key: PathId) -> dict[str, Any]:
+    """List the issue types that can be created in a project, the first page."""
+    return get_client().get(f"/rest/api/3/issue/createmeta/{project_key}/issuetypes")
+
+
+@server.op(jira_read)
+def list_labels(limit: Limit = 20) -> dict[str, Any]:
+    """List the first labels."""
+    return get_client().get("/rest/api/3/label", params={"maxResults": limit})
+
+
+@server.op(jira_read)
+def search_users(
+    query: str,
+    limit: Annotated[int, Field(description="Rows to get at most; there may be more.")] = 20,
+) -> list[dict[str, Any]]:
+    """Search users by name or email, to get their accountId."""
+    found = get_client().get_list(
+        "/rest/api/3/user/search", params={"query": query, "maxResults": limit}
     )
+    return short.rows(found, "users", short.user)
 
 
 @server.op(jira_read)
-def list_labels(limit: int = 20):
-    """List all labels."""
-    return get_client().get(
-        "/rest/api/3/label",
-        params={"maxResults": limit},
-    )
+def get_myself() -> dict[str, Any]:
+    """Get the user of this server."""
+    return short.user(get_client().get("/rest/api/3/myself"))
 
 
 @server.op(jira_read)
-def search_users(query: str, limit: int = 20):
-    """Search for users by name or email."""
-    data = get_client().get_list(
-        "/rest/api/3/user/search",
-        params={"query": query, "maxResults": limit},
-    )
-    return _slim_list(data, _SLIM_USER_FIELDS)
-
-
-@server.op(jira_read)
-def get_myself():
-    """Get the current authenticated user."""
-    return _slim(get_client().get("/rest/api/3/myself"), _SLIM_USER_FIELDS)
-
-
-@server.op(jira_read)
-def list_components(project_key: PathId):
+def list_components(project_key: PathId) -> list[Any]:
     """List components in a project."""
     return get_client().get_list(f"/rest/api/3/project/{project_key}/components")
 
 
 @server.op(jira_read)
-def list_versions(project_key: PathId):
+def list_versions(project_key: PathId) -> list[Any]:
     """List versions/releases in a project."""
     return get_client().get_list(f"/rest/api/3/project/{project_key}/versions")
 
 
 @server.op(jira_read)
-def list_boards(project_key: str | Unset = UNSET, limit: int = 20):
-    """List agile boards, optionally filtered by project."""
-    params: dict = {"maxResults": limit}
+def list_boards(project_key: str | Unset = UNSET, limit: Limit = 20) -> dict[str, Any]:
+    """List the first agile boards, of all projects or of one."""
+    params: dict[str, Any] = {"maxResults": limit}
     if project_key is not UNSET:
         params["projectKeyOrId"] = project_key
-    data = get_client().get("/rest/agile/1.0/board", params=params)
-    if isinstance(data, dict) and "values" in data:
-        data["values"] = _slim_list(data["values"], _SLIM_BOARD_FIELDS)
-    return data
+    found = get_client().get("/rest/agile/1.0/board", params=params)
+    return short.page(found, "values", short.board)
 
 
 @server.op(jira_read)
-def list_sprints(board_id: int, state: str | Unset = UNSET, limit: int = 20):
-    """List sprints for a board. State: active, closed, future."""
-    params: dict = {"maxResults": limit}
+def list_sprints(
+    board_id: int,
+    state: Annotated[
+        str | Unset, Field(description="future, active or closed; several with commas.")
+    ] = UNSET,
+    limit: Limit = 20,
+) -> dict[str, Any]:
+    """List the first sprints of a board."""
+    params: dict[str, Any] = {"maxResults": limit}
     if state is not UNSET:
         params["state"] = state
-    return get_client().get(
-        f"/rest/agile/1.0/board/{board_id}/sprint",
-        params=params,
-    )
+    return get_client().get(f"/rest/agile/1.0/board/{board_id}/sprint", params=params)
 
 
 @server.op(jira_read)
-def get_sprint_issues(sprint_id: int, limit: int = 20):
-    """Get issues in a sprint."""
-    return _slim_issues(
-        get_client().get(f"/rest/agile/1.0/sprint/{sprint_id}/issue", params={"maxResults": limit})
+def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
+    """Get the first issues in a sprint. SearchIssues with sprint = <id> has all, page by page."""
+    found = get_client().get(
+        f"/rest/agile/1.0/sprint/{sprint_id}/issue", params={"maxResults": limit}
     )
+    return short.page(found, "issues", short.issue)
 
 
 @server.op(jira_read)
-def get_board_backlog(board_id: int, limit: int = 20):
-    """Get backlog issues for a board."""
-    return _slim_issues(
-        get_client().get(f"/rest/agile/1.0/board/{board_id}/backlog", params={"maxResults": limit})
+def get_board_backlog(board_id: int, limit: Limit = 20) -> dict[str, Any]:
+    """Get the first issues in the backlog of a board."""
+    found = get_client().get(
+        f"/rest/agile/1.0/board/{board_id}/backlog", params={"maxResults": limit}
     )
+    return short.page(found, "issues", short.issue)
 
 
 @server.op(jira_read)
-def list_attachments(issue_key: PathId):
-    """List attachments on an issue."""
-    data = get_client().get(
-        f"/rest/api/3/issue/{issue_key}",
-        params={"fields": "attachment"},
-    )
-    attachments = data.get("fields", {}).get("attachment", [])
-    return _slim_list(attachments, _SLIM_ATTACHMENT_FIELDS)
+def list_attachments(issue_key: PathId) -> list[dict[str, Any]]:
+    """List the attachments of an issue, with the ids for the other operations."""
+    issue = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "attachment"})
+    return short.rows_of_issue(issue, "attachment", short.attachment)
 
 
 @server.op(jira_read)
-def get_attachment(attachment_id: PathId):
+def get_attachment(attachment_id: AttachmentId) -> dict[str, Any]:
     """Get full metadata of an attachment."""
     return get_client().get(f"/rest/api/3/attachment/{attachment_id}")
 
 
 @server.op(jira_read)
-def download_attachment(attachment_id: PathId) -> dict[str, Any]:
+def download_attachment(attachment_id: AttachmentId) -> dict[str, Any]:
     """Get the file of an attachment."""
     meta = get_client().get(f"/rest/api/3/attachment/{attachment_id}")
     name, size = meta.get("filename"), meta.get("size")
@@ -827,11 +720,17 @@ def add_worklog(
 @server.op(jira_write)
 def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
     """Attach a file to an issue."""
-    return get_client().upload(
+    look = _read("ListAttachments", issue_key=issue_key)
+    uploaded = get_client().upload(
         f"/rest/api/3/issue/{issue_key}/attachments",
         files={"file": (attachment.name, attachment.file)},
-        look=_read("ListAttachments", issue_key=issue_key),
+        look=look,
     )
+    with explained(
+        lambda _: f"The upload to {issue_key} was accepted, do not repeat it before you look: {look}"
+    ):
+        check_attached(uploaded, attachment)
+        return short.rows(uploaded, "attachments", lambda row: row | {"id": id_of(row)})
 
 
 # ── Execute operations (state changes on existing issues) ────────────
@@ -986,7 +885,7 @@ def delete_worklog(issue_key: PathId, worklog_id: PathId):
 
 
 @server.op(jira_delete)
-def delete_attachment(attachment_id: PathId):
+def delete_attachment(attachment_id: AttachmentId) -> None:
     """Delete an attachment. Irreversible."""
     look = _read("GetAttachment", attachment_id=attachment_id)
     return get_client().delete(

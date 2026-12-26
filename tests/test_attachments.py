@@ -172,6 +172,58 @@ def test_an_attachment_comes_to_the_caller_as_it_is(
     assert jira.requests[1].extensions["timeout"]["read"] == 540
 
 
+@pytest.mark.parametrize("shown", ["10", 10])
+def test_an_id_from_the_answers_fits_the_other_operations(
+    jira: Jira, agent: Agent, tmp_path: Path, shown: str | int
+) -> None:
+    """Jira shows the same id here as a text and there as a number."""
+    (tmp_path / "a.bin").write_bytes(BINARY)
+    attached = {"id": shown, "filename": "a.bin", "size": len(BINARY)}
+    jira.on(*UPLOAD, [attached])
+    jira.on("GET", "/rest/api/3/issue/X-1", {"fields": {"attachment": [attached]}})
+    _has(jira, "a.bin", lambda _: httpx2.Response(200, content=BINARY))
+    jira.on("DELETE", METADATA[1], httpx2.Response(204))
+    file = {"file": (tmp_path / "a.bin").as_uri()}
+
+    uploaded = agent.call("jira_write", "UploadAttachment", issue_key="X-1", attachment=file)
+    listed = agent.call("jira_read", "ListAttachments", issue_key="X-1")
+
+    for [row] in (uploaded, listed):
+        assert agent.call("jira_read", "GetAttachment", attachment_id=row["id"])["id"] == 10
+        assert agent.call("jira_read", "DownloadAttachment", attachment_id=row["id"])["sha256"] == SHA256
+        assert agent.call("jira_delete", "DeleteAttachment", attachment_id=row["id"]) == {"status": "ok"}
+    text = agent.refusal("jira_read", "GetAttachment", attachment_id=10)
+    assert "attachment_id - Input should be a valid string (got 10)" in text
+    assert 'always a text: "10001"' in agent.text("jira_read", "help", {"search": "GetAttachment"})
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused", "why"),
+    [
+        ([{"id": 10, "filename": "b.bin", "size": 3}], True, "with the id 10 as 'b.bin' with 3 bytes, but it is 'a.bin'"),
+        ([{"id": "10", "filename": "a.bin", "size": 2}], True, "as 'a.bin' with 2 bytes, but it is 'a.bin' with 3 bytes"),
+        ([{"id": None, "filename": "a.bin", "size": 3}], False, "the answer has no id"),
+        ([{"id": True, "filename": "a.bin", "size": 3}], False, "the answer has no id"),
+        ([], False, "the answer has 0 rows and not one attachment"),
+        ([{}, {}], False, "the answer has 2 rows and not one attachment"),
+        (["a.bin"], False, "the answer has 1 rows and not one attachment"),
+    ],
+)
+def test_an_upload_that_jira_shows_otherwise_is_an_error(
+    jira: Jira, agent: Agent, tmp_path: Path, answer: Any, refused: bool, why: str
+) -> None:
+    (tmp_path / "a.bin").write_bytes(b"abc")
+    file = {"file": (tmp_path / "a.bin").as_uri()}
+    jira.on(*UPLOAD, answer)
+
+    call = agent.refusal if refused else agent.crash
+    text = call("jira_write", "UploadAttachment", issue_key="X-1", attachment=file)
+
+    assert why in text
+    assert "do not repeat it before you look: jira_read(operation=\"ListAttachments\"" in text
+    assert jira.calls == [UPLOAD]
+
+
 def test_a_downloaded_file_can_be_attached_to_another_issue(
     jira: Jira, agent: Agent, transfer: Transfer
 ) -> None:

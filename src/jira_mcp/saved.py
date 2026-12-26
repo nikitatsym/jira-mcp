@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from mcp_plinth import UNSET, ToolError, Unset
+from mcp_plinth import UNSET, InputFile, ToolError, Unset
 
 from .inputs import Visibility
 
@@ -66,14 +66,26 @@ def _folded(name: str, value: Any) -> Any:
     return value.casefold() if name in ("priority", "resolution") and value else value
 
 
-def id_of(thing: dict[str, Any]) -> str:
-    """The id as a text: Jira shows the same ones now as numbers and now as strings."""
-    found = thing.get("id")
+def id_of(thing: dict[str, Any], name: str = "id") -> str:
+    """The id or key as a text: Jira shows the same ids now as numbers and now as strings."""
+    found = thing.get(name)
     if type(found) is int:
         return str(found)
     if isinstance(found, str) and found.strip():
         return found
-    raise ValueError("the answer has no id")
+    raise ValueError(f"the answer has no {name}")
+
+
+def check_attached(uploaded: list[Any], file: InputFile) -> None:
+    """Refuse an upload after which Jira does not show exactly this file."""
+    if len(uploaded) != 1 or not isinstance(uploaded[0], dict):
+        raise ValueError(f"the answer has {len(uploaded)} rows and not one attachment")
+    name, size = uploaded[0].get("filename"), uploaded[0].get("size")
+    if (name, size) != (file.name, file.size):
+        raise ToolError(
+            f"Jira has attached the file with the id {id_of(uploaded[0])} as {name!r} with {size} "
+            f"bytes, but it is {file.name!r} with {file.size} bytes."
+        )
 
 
 def check_text(

@@ -33,6 +33,7 @@ def test_a_group_tells_how_to_go_on_from_its_description(agent: Agent, group: st
     description = agent.tools()[group].description
 
     assert "$" not in description
+    assert ("look before you repeat it" in description) == (group != "jira_read")
     calls = {
         'operation="help"': {},
         'operation="help", params={"search": "attachment"}': {"search": "attachment"},

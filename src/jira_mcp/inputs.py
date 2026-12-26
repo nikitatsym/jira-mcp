@@ -9,6 +9,11 @@ from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, with_conf
 # id, the deletion of a comment would delete the issue.
 PathId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
 
+AttachmentId = Annotated[
+    PathId,
+    Field(description='From jira_read.ListAttachments, always a text: "10001", also if Jira shows 10001.'),
+]
+
 # If nobody is named, Jira adds the calling user as a watcher.
 AccountId = Annotated[
     str,
