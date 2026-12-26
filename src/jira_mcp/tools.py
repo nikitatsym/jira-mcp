@@ -566,7 +566,7 @@ def update_issue(
     )
     fields = issue_fields(named, custom_fields)
     if not fields:
-        return {"status": "ok", "note": "no fields to update"}
+        return {"key": issue_key, "matched": [], "not_compared": []}
 
     look = _read("GetIssue", issue_key=issue_key, fields=_fields_csv(fields))
     received = get_client().put_object(

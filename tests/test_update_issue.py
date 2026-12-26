@@ -60,9 +60,12 @@ def test_the_answer_names_what_was_compared_as_it_was_passed(
     assert answer == {"key": "X-1", "matched": matched, "not_compared": not_compared}
 
 
-def test_without_changes_nothing_is_sent(jira: Jira, agent: Agent) -> None:
-    answer = agent.call("jira_write", "UpdateIssue", issue_key="X-1")
-    assert answer == {"status": "ok", "note": "no fields to update"}
+@pytest.mark.parametrize("params", [{}, {"custom_fields": {}}])
+def test_without_changes_nothing_is_sent(
+    jira: Jira, agent: Agent, params: dict[str, Any]
+) -> None:
+    answer = agent.call("jira_write", "UpdateIssue", issue_key="X-1", **params)
+    assert answer == {"key": "X-1", "matched": [], "not_compared": []}
     assert jira.requests == []
 
 
