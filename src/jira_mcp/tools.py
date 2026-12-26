@@ -25,6 +25,20 @@ from .prepare import (
 server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
 
+# For what goes into a path, where ".." or a slash would lead to another endpoint: with ".." for the
+# id, the deletion of a comment would delete the issue.
+PathId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
+
+# If nobody is named, Jira adds the calling user as a watcher.
+AccountId = Annotated[
+    str,
+    Field(
+        pattern=r"^\S+$",
+        description="accountId from jira_read.SearchUsers, not an email or a name. A user has to be "
+        "named, also the one of this server: that is jira_read.GetMyself.",
+    ),
+]
+
 
 # ── Slim helpers ──────────────────────────────────────────────────────
 
@@ -217,7 +231,7 @@ def search_issues(
 
 @server.op(jira_read)
 def get_issue(
-    issue_key: str,
+    issue_key: PathId,
     fields: Annotated[
         str | Unset,
         Field(description="Comma-separated wire field names. Override the default full fetch. When set, the slim/clean transform is skipped so the caller receives exactly what they asked for."),
@@ -241,7 +255,7 @@ def get_issue(
 
 
 @server.op(jira_read)
-def get_issue_comments(issue_key: str, limit: int = 20):
+def get_issue_comments(issue_key: PathId, limit: int = 20):
     """Get comments on an issue."""
     data = get_client().get(
         f"/rest/api/3/issue/{issue_key}/comment",
@@ -253,13 +267,13 @@ def get_issue_comments(issue_key: str, limit: int = 20):
 
 
 @server.op(jira_read)
-def get_issue_transitions(issue_key: str):
+def get_issue_transitions(issue_key: PathId):
     """Get available status transitions for an issue."""
     return get_client().get(f"/rest/api/3/issue/{issue_key}/transitions")
 
 
 @server.op(jira_read)
-def get_issue_watchers(issue_key: str):
+def get_issue_watchers(issue_key: PathId):
     """Get watchers of an issue."""
     data = get_client().get(f"/rest/api/3/issue/{issue_key}/watchers")
     if isinstance(data, dict) and "watchers" in data:
@@ -268,7 +282,7 @@ def get_issue_watchers(issue_key: str):
 
 
 @server.op(jira_read)
-def get_issue_changelog(issue_key: str, limit: int = 20):
+def get_issue_changelog(issue_key: PathId, limit: int = 20):
     """Get history of field changes on an issue."""
     data = get_client().get(
         f"/rest/api/3/issue/{issue_key}/changelog",
@@ -280,7 +294,7 @@ def get_issue_changelog(issue_key: str, limit: int = 20):
 
 
 @server.op(jira_read)
-def list_issue_links(issue_key: str):
+def list_issue_links(issue_key: PathId):
     """List issue links. Slim shape {id, type, direction, other_key} for DeleteIssueLink discovery."""
     data = get_client().get(
         f"/rest/api/3/issue/{issue_key}",
@@ -326,7 +340,7 @@ def list_projects(limit: int = 20):
 
 
 @server.op(jira_read)
-def get_project(project_key: str):
+def get_project(project_key: PathId):
     """Get full detail of a project."""
     return get_client().get(f"/rest/api/3/project/{project_key}")
 
@@ -355,7 +369,7 @@ def list_fields():
 
 
 @server.op(jira_read)
-def list_issue_types(project_key: str):
+def list_issue_types(project_key: PathId):
     """List issue types available in a project."""
     return get_client().get(
         f"/rest/api/3/issue/createmeta/{project_key}/issuetypes"
@@ -388,13 +402,13 @@ def get_myself():
 
 
 @server.op(jira_read)
-def list_components(project_key: str):
+def list_components(project_key: PathId):
     """List components in a project."""
     return get_client().get_list(f"/rest/api/3/project/{project_key}/components")
 
 
 @server.op(jira_read)
-def list_versions(project_key: str):
+def list_versions(project_key: PathId):
     """List versions/releases in a project."""
     return get_client().get_list(f"/rest/api/3/project/{project_key}/versions")
 
@@ -440,7 +454,7 @@ def get_board_backlog(board_id: int, limit: int = 20):
 
 
 @server.op(jira_read)
-def list_attachments(issue_key: str):
+def list_attachments(issue_key: PathId):
     """List attachments on an issue."""
     data = get_client().get(
         f"/rest/api/3/issue/{issue_key}",
@@ -451,13 +465,13 @@ def list_attachments(issue_key: str):
 
 
 @server.op(jira_read)
-def get_attachment(attachment_id: str):
+def get_attachment(attachment_id: PathId):
     """Get full metadata of an attachment."""
     return get_client().get(f"/rest/api/3/attachment/{attachment_id}")
 
 
 @server.op(jira_read)
-def download_attachment(attachment_id: str) -> dict[str, Any]:
+def download_attachment(attachment_id: PathId) -> dict[str, Any]:
     """Get the file of an attachment."""
     meta = get_client().get(f"/rest/api/3/attachment/{attachment_id}")
     name, size = meta.get("filename"), meta.get("size")
@@ -567,7 +581,7 @@ def create_issue(
 
 @server.op(jira_write)
 def update_issue(
-    issue_key: str,
+    issue_key: PathId,
     summary: Annotated[
         str | Unset,
         Field(description="New summary. Cannot be cleared — omit to leave unchanged."),
@@ -657,7 +671,7 @@ def update_issue(
 
 @server.op(jira_write)
 def add_comment(
-    issue_key: str,
+    issue_key: PathId,
     body: str,
     visibility: Annotated[
         dict[str, Any] | Unset,
@@ -679,8 +693,8 @@ def add_comment(
 
 @server.op(jira_write)
 def update_comment(
-    issue_key: str,
-    comment_id: str,
+    issue_key: PathId,
+    comment_id: PathId,
     body: str,
     visibility: Annotated[
         dict[str, Any] | Unset,
@@ -701,7 +715,7 @@ def update_comment(
 
 
 @server.op(jira_write)
-def add_watcher(issue_key: str, account_id: str):
+def add_watcher(issue_key: PathId, account_id: AccountId):
     """Add a watcher to an issue."""
     return get_client().post(f"/rest/api/3/issue/{issue_key}/watchers", json=account_id)
 
@@ -721,7 +735,7 @@ def create_issue_link(type: str, inward_issue: str, outward_issue: str):
 
 @server.op(jira_write)
 def add_worklog(
-    issue_key: str,
+    issue_key: PathId,
     time_spent: Annotated[
         str | None | Unset,
         Field(description="Jira format e.g. '2h 30m', '1d'. Mutually exclusive with time_spent_seconds — passing both is rejected (Jira would silently pick one)."),
@@ -772,7 +786,7 @@ def add_worklog(
 
 
 @server.op(jira_write)
-def upload_attachment(issue_key: str, attachment: InputFile) -> list[Any]:
+def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
     """Attach a file to an issue."""
     return get_client().upload(
         f"/rest/api/3/issue/{issue_key}/attachments",
@@ -785,7 +799,7 @@ def upload_attachment(issue_key: str, attachment: InputFile) -> list[Any]:
 
 @server.op(jira_execute)
 def transition_issue(
-    issue_key: str,
+    issue_key: PathId,
     transition_id: str,
     resolution: Annotated[
         str | None | Unset,
@@ -840,7 +854,7 @@ def transition_issue(
 
 @server.op(jira_execute)
 def assign_issue(
-    issue_key: str,
+    issue_key: PathId,
     account_id: Annotated[
         str,
         Field(description="accountId of the user to assign. To unassign, call UnassignIssue instead. Email/username are NOT accepted — only accountId."),
@@ -869,7 +883,7 @@ def assign_issue(
 
 
 @server.op(jira_execute)
-def unassign_issue(issue_key: str):
+def unassign_issue(issue_key: PathId):
     """Unassign an issue. Dedicated op so omission of account_id can't unassign by accident."""
     get_client().put(
         f"/rest/api/3/issue/{issue_key}/assignee",
@@ -893,7 +907,7 @@ def unassign_issue(issue_key: str):
 
 
 @server.op(jira_delete)
-def delete_issue(issue_key: str, delete_subtasks: bool = False):
+def delete_issue(issue_key: PathId, delete_subtasks: bool = False):
     """Delete an issue. Irreversible."""
     params = {}
     if delete_subtasks:
@@ -902,19 +916,19 @@ def delete_issue(issue_key: str, delete_subtasks: bool = False):
 
 
 @server.op(jira_delete)
-def delete_comment(issue_key: str, comment_id: str):
+def delete_comment(issue_key: PathId, comment_id: PathId):
     """Delete a comment. Irreversible."""
     return get_client().delete(f"/rest/api/3/issue/{issue_key}/comment/{comment_id}")
 
 
 @server.op(jira_delete)
-def delete_issue_link(link_id: str):
+def delete_issue_link(link_id: PathId):
     """Delete an issue link."""
     return get_client().delete(f"/rest/api/3/issueLink/{link_id}")
 
 
 @server.op(jira_delete)
-def remove_watcher(issue_key: str, account_id: str):
+def remove_watcher(issue_key: PathId, account_id: AccountId):
     """Remove a watcher from an issue."""
     return get_client().delete(
         f"/rest/api/3/issue/{issue_key}/watchers",
@@ -923,12 +937,12 @@ def remove_watcher(issue_key: str, account_id: str):
 
 
 @server.op(jira_delete)
-def delete_worklog(issue_key: str, worklog_id: str):
+def delete_worklog(issue_key: PathId, worklog_id: PathId):
     """Delete a worklog entry."""
     return get_client().delete(f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}")
 
 
 @server.op(jira_delete)
-def delete_attachment(attachment_id: str):
+def delete_attachment(attachment_id: PathId):
     """Delete an attachment. Irreversible."""
     return get_client().delete(f"/rest/api/3/attachment/{attachment_id}")

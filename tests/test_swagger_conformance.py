@@ -383,7 +383,7 @@ class _Ops:
 
 
 @functools.lru_cache(maxsize=1)
-def _extract_ops() -> _Ops:
+def extract_ops() -> _Ops:
     analyzed: dict[str, list[_WireCall]] = {}
     unanalyzable: dict[str, str] = {}
     no_wire_call: list[str] = []
@@ -626,7 +626,7 @@ def _is_spec_gap(op: str, call: _WireCall) -> bool:
 def test_every_unanalyzable_op_is_allowlisted() -> None:
     unknown = {
         name: reason
-        for name, reason in _extract_ops().unanalyzable.items()
+        for name, reason in extract_ops().unanalyzable.items()
         if name not in UNANALYZABLE_OK
     }
     assert not unknown, (
@@ -638,7 +638,7 @@ def test_every_unanalyzable_op_is_allowlisted() -> None:
 
 
 def test_allowlist_has_no_stale_entries() -> None:
-    ops = _extract_ops()
+    ops = extract_ops()
     stale = sorted(set(UNANALYZABLE_OK) - set(ops.unanalyzable))
     assert not stale, (
         "These ops are analyzable now - drop them from UNANALYZABLE_OK so the "
@@ -656,7 +656,7 @@ def test_allowlist_has_no_stale_entries() -> None:
 
 
 def test_no_wire_call_ops_are_expected() -> None:
-    ops = _extract_ops()
+    ops = extract_ops()
     unexpected = sorted(set(ops.no_wire_call) - NO_WIRE_CALL_OK)
     assert not unexpected, (
         "Ops with no readable wire call of their own. If they truly only "
@@ -809,7 +809,7 @@ def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
     Jira quietly falls back to its default instead of erroring. Query params
     only - body enums are rare and not modeled here."""
     findings: list[str] = []
-    for op, calls in sorted(_extract_ops().analyzed.items()):
+    for op, calls in sorted(extract_ops().analyzed.items()):
         fn = OPERATIONS[op]
         hints = typing.get_type_hints(fn, include_extras=True)
         wire_of = _arg_wire_names(fn)
@@ -844,7 +844,7 @@ def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
     concrete default is safe because the extracted field is unconditional.
     """
     findings: list[str] = []
-    for op, calls in sorted(_extract_ops().analyzed.items()):
+    for op, calls in sorted(extract_ops().analyzed.items()):
         signature = inspect.signature(OPERATIONS[op])
         for call in calls:
             matches = spec.candidates(call.path, call.method)
@@ -915,7 +915,7 @@ def _body_findings(
 
 def test_wire_calls_match_the_spec(spec: _Spec) -> None:
     findings: list[str] = []
-    for op, calls in sorted(_extract_ops().analyzed.items()):
+    for op, calls in sorted(extract_ops().analyzed.items()):
         for call in calls:
             where = f"{op}: {call.method} {call.path}"
             matches = spec.candidates(call.path, call.method)
