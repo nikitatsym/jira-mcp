@@ -3,138 +3,218 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jira MCP — Setup</title>
+<title>Jira MCP Server &mdash; Setup</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:       #0d1117;
+    --surface:  #161b22;
+    --border:   #30363d;
+    --text:     #e6edf3;
+    --muted:    #8b949e;
+    --accent:   #1f6feb;
+    --accent-h: #58a6ff;
+    --error:    #f85149;
+    --radius:   8px;
+    --font:     -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --mono:     "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+  }
+
   body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    background: #0f172a; color: #e2e8f0;
-    min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    padding: 1rem;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    line-height: 1.6;
+    max-width: 752px;
+    margin: 0 auto;
+    padding: 2rem 1rem 4rem;
   }
-  .card {
-    background: #1e293b; border-radius: 12px; padding: 2rem;
-    max-width: 580px; width: 100%; box-shadow: 0 4px 24px rgba(0,0,0,.4);
+
+  header { text-align: center; margin-bottom: 2.5rem; }
+  header h1 { font-size: 2rem; font-weight: 600; margin-bottom: 0.5rem; }
+  header h1 span, a { color: var(--accent-h); }
+  header p, footer, li, .hint { color: var(--muted); }
+  a { text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
   }
-  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
-  .subtitle { color: #94a3b8; margin-bottom: 1.5rem; font-size: .9rem; }
-  label { display: block; font-size: .85rem; color: #94a3b8; margin-bottom: .3rem; margin-top: 1rem; }
-  input:not([type="checkbox"]) {
-    width: 100%; padding: .6rem .75rem; border: 1px solid #334155; border-radius: 6px;
-    background: #0f172a; color: #e2e8f0; font-size: .95rem; outline: none;
+
+  h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem; }
+
+  label { display: block; font-size: 0.9rem; }
+
+  input {
+    padding: 0.6rem 0.75rem;
+    margin-top: 0.35rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    width: 100%;
   }
-  input:not([type="checkbox"]):focus { border-color: #3b82f6; }
-  .btn {
-    display: inline-block; margin-top: 1rem; padding: .65rem 1.5rem;
-    background: #3b82f6; color: #fff; border: none; border-radius: 6px;
-    font-size: .95rem; cursor: pointer; font-weight: 500; width: 100%; text-align: center;
-  }
-  .btn:hover { background: #2563eb; }
-  .btn-copy { background: #059669; }
-  .btn-copy:hover { background: #047857; }
-  .btn-outline {
-    background: transparent; border: 1px solid #475569; color: #94a3b8;
-  }
-  .btn-outline:hover { background: #1e293b; border-color: #64748b; color: #e2e8f0; }
+
+  input[type="number"] { width: 7rem; }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent-h); outline-offset: 1px; }
+
+  .hint { font-size: 0.8rem; margin: 0.35rem 0 1rem; }
+  .error { color: var(--error); font-size: 0.9rem; margin-bottom: 1rem; }
+
   pre {
-    background: #0f172a; border: 1px solid #334155; border-radius: 6px;
-    padding: 1rem; overflow-x: auto; font-size: .82rem; line-height: 1.5;
-    white-space: pre; color: #a5f3fc; margin-top: 1rem; max-height: 420px; overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin-bottom: 1rem;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 0.85rem;
   }
-  .step { color: #94a3b8; font-size: .85rem; margin-bottom: .5rem; }
-  .step a { color: #60a5fa; text-decoration: none; }
-  .step a:hover { text-decoration: underline; }
-  .note { color: #94a3b8; font-size: .8rem; margin-top: 1rem; line-height: 1.4; }
-  .hidden { display: none; }
-  .copied { background: #047857; border-color: #047857; color: #fff; }
-  .gh-link {
-    display: inline-flex; align-items: center; gap: .4rem;
-    color: #94a3b8; font-size: .8rem; text-decoration: none; margin-top: 1.2rem;
+
+  button {
+    padding: 0.6rem 1.25rem;
+    border: none;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: #fff;
+    font: 500 0.9rem var(--font);
+    cursor: pointer;
   }
-  .gh-link:hover { color: #e2e8f0; }
-  .gh-link svg { width: 16px; height: 16px; fill: currentColor; }
+  button:hover { filter: brightness(1.15); }
+
+  ul { padding-left: 1.25rem; }
+  li { margin-bottom: 0.5rem; font-size: 0.9rem; }
+  li strong, .hint strong { color: var(--text); }
+
+  code {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.15rem 0.4rem;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    color: var(--text);
+  }
+
+  footer { text-align: center; font-size: 0.8rem; }
 </style>
 </head>
 <body>
 
-<div class="card">
-  <h1>Jira MCP</h1>
-  <p class="subtitle">Search issues, manage projects, and track agile workflows in Jira Cloud from Claude, Cursor, or any MCP client.</p>
+<header>
+  <h1><span>Jira</span> MCP Server</h1>
+  <p>Make the entry for the configuration of your MCP client.</p>
+</header>
 
-  <p class="step">1. Create an API token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">id.atlassian.com</a></p>
-  <p class="step">2. Fill in your details below to generate a config:</p>
+<section>
+  <h2>Configuration</h2>
 
-  <label for="jiraUrl">Instance URL</label>
-  <input id="jiraUrl" type="text" placeholder="https://myteam.atlassian.net" oninput="refreshConfig()">
+  <label for="url">Address of Jira</label>
+  <input type="url" id="url" placeholder="https://myteam.atlassian.net" spellcheck="false">
+  <p class="hint">Any page of your Jira Cloud site will do. If you leave it empty, replace the example address in the entry.</p>
 
-  <label for="jiraEmail">Email</label>
-  <input id="jiraEmail" type="email" placeholder="you@example.com" oninput="refreshConfig()">
+  <label for="email">Email address of the Atlassian account</label>
+  <input type="email" id="email" placeholder="you@example.com" spellcheck="false">
+  <p class="hint">The account whose token you use. If you leave it empty, replace the example in the entry.</p>
 
-  <label for="jiraToken">API Token</label>
-  <input id="jiraToken" type="password" placeholder="Paste your Jira API token" autocomplete="off" oninput="refreshConfig()">
+  <label for="brief">Longest summary of a description, in characters</label>
+  <input type="number" id="brief" value="100" min="0" step="1">
+  <p class="hint">The description of an issue needs a <code>&lt;brief&gt;one-line summary&lt;/brief&gt;</code>. With 0 it needs none.</p>
 
-  <pre id="configJson"></pre>
+  <p class="error" id="error" role="alert" hidden></p>
+  <div id="result">
+    <pre id="config"></pre>
+    <button type="button" id="copy">Copy</button>
+  </div>
+</section>
 
-  <button class="btn btn-outline" id="copyBtn" onclick="copyConfig()">Copy to clipboard</button>
+<section>
+  <h2>Token</h2>
+  <p class="hint">
+    On <a href="https://id.atlassian.com/manage-profile/security/api-tokens">id.atlassian.com</a> choose
+    <strong>Create API token</strong>, not the one with scopes. Put it in the place of <code>YOUR_API_TOKEN</code>
+    in the file on your machine, not on this page. It expires after a year at the latest.
+  </p>
+</section>
 
-  <p class="note">Paste into: <strong>Claude Desktop</strong> &mdash; <code style="color:#a5f3fc">claude_desktop_config.json</code> &bull; <strong>Cursor</strong> &mdash; <code style="color:#a5f3fc">.cursor/mcp.json</code> &bull; <strong>Claude Code</strong> &mdash; <code style="color:#a5f3fc">.claude/settings.json</code> or <code style="color:#a5f3fc">claude mcp add</code>. Global config (macOS): <code style="color:#a5f3fc">~/.claude.json</code> &rarr; <code style="color:#a5f3fc">"mcpServers"</code>.</p>
+<section>
+  <h2>Where it goes</h2>
+  <ul>
+    <li><strong>Claude Code</strong> &mdash; merge the <code>jira</code> entry into <code>mcpServers</code> of
+      <code>~/.claude.json</code>, or add it with <code>claude mcp add</code>.</li>
+    <li><strong>Claude Desktop</strong> &mdash; <code>claude_desktop_config.json</code>, which Settings &rarr; Developer opens.</li>
+    <li><strong>Cursor</strong> &mdash; <code>~/.cursor/mcp.json</code>.</li>
+    <li>Keep the token out of the files of a project, which may be committed.</li>
+  </ul>
+</section>
 
-  <a class="gh-link" href="https://github.com/nikitatsym/jira-mcp" target="_blank" rel="noopener">
-    <svg viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-    GitHub
-  </a>
-</div>
+<footer>
+  <a href="https://github.com/nikitatsym/jira-mcp">jira-mcp on GitHub</a>
+</footer>
 
 <script>
-const INDEX_URL = 'https://nikitatsym.github.io/jira-mcp/simple';
+const byId = (id) => document.getElementById(id);
 
-function refreshConfig() {
-  const url = document.getElementById('jiraUrl').value.trim() || 'https://myteam.atlassian.net';
-  const email = document.getElementById('jiraEmail').value.trim() || 'you@example.com';
-  const token = document.getElementById('jiraToken').value.trim() || 'YOUR_API_TOKEN';
+function jiraUrl(text) {
+  if (!text) return "https://myteam.atlassian.net";
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (url?.protocol !== "https:") throw new RangeError("Enter the address of Jira with https://.");
+  return url.origin;
+}
 
-  const config = {
-    mcpServers: {
-      jira: {
-        command: 'uvx',
-        args: ['--refresh', '--extra-index-url', INDEX_URL, 'jira-mcp'],
-        env: {
-          JIRA_URL: url,
-          JIRA_EMAIL: email,
-          JIRA_TOKEN: token,
-          MCP_JIRA_BRIEF_MAX: '100',
-        },
-      },
-    },
+function email(input) {
+  if (!input.validity.valid) throw new RangeError("Enter the email address of the account.");
+  return input.value || "you@example.com";
+}
+
+function briefMax(input) {
+  if (!/^\d+$/.test(input.value)) throw new RangeError("Enter the longest summary as a whole number, or 0.");
+  return input.value.replace(/^0+(?=\d)/, "");
+}
+
+function configuration() {
+  const env = {
+    JIRA_URL: jiraUrl(byId("url").value.trim()),
+    JIRA_EMAIL: email(byId("email")),
+    JIRA_TOKEN: "YOUR_API_TOKEN",
   };
+  const brief = briefMax(byId("brief"));
+  if (brief !== "100") env.MCP_JIRA_BRIEF_MAX = brief;
+  const index = "https://nikitatsym.github.io/jira-mcp/simple";
+  const args = ["--python", "3.14", "--refresh", "--extra-index-url", index, "jira-mcp"];
+  return { mcpServers: { jira: { command: "uvx", args, env } } };
+}
 
-  document.getElementById('configJson').textContent = JSON.stringify(config, null, 2);
-
-  const copyBtn = document.getElementById('copyBtn');
-  if (token !== 'YOUR_API_TOKEN') {
-    copyBtn.classList.remove('btn-outline');
-    copyBtn.classList.add('btn-copy');
-  } else {
-    copyBtn.classList.add('btn-outline');
-    copyBtn.classList.remove('btn-copy');
+function show() {
+  let problem = "";
+  try {
+    byId("config").textContent = JSON.stringify(configuration(), null, 2);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    problem = error.message;
   }
+  byId("error").textContent = problem;
+  byId("error").hidden = !problem;
+  byId("result").hidden = Boolean(problem);
+  byId("copy").textContent = "Copy";
 }
 
-function copyConfig() {
-  const text = document.getElementById('configJson').textContent;
-  navigator.clipboard.writeText(text).then(() => {
-    const btn = document.getElementById('copyBtn');
-    btn.textContent = 'Copied!';
-    btn.classList.add('copied');
-    setTimeout(() => {
-      btn.textContent = 'Copy to clipboard';
-      btn.classList.remove('copied');
-    }, 2000);
-  });
+async function copy() {
+  await navigator.clipboard.writeText(byId("config").textContent);
+  byId("copy").textContent = "Copied";
 }
 
-refreshConfig();
+for (const id of ["url", "email", "brief"]) byId(id).addEventListener("input", show);
+byId("copy").addEventListener("click", copy);
+show();
 </script>
-
 </body>
 </html>
