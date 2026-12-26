@@ -41,7 +41,10 @@ def shows(jira: Jira, fields: dict[str, Any]) -> None:
         ({"components": ["web", "API", "web"]}, {"components": [{"id": "1", "name": "api"}, {"name": "web"}]}),
         ({"fix_versions": ["1.0"]}, {"fixVersions": [{"id": "5", "name": "1.0", "released": False}]}),
         ({"affects_versions": []}, {"versions": []}),
-        ({"description": "a"}, {"description": {"version": 1, "type": "doc", "content": []}}),
+        (
+            {"description": "<brief>a</brief>"},
+            {"description": {"version": 1, "type": "doc", "content": []}},
+        ),
         ({"environment": "a"}, {"environment": {"version": 1, "type": "doc", "content": []}}),
         ({"environment": None}, {"environment": None}),
         ({"environment": None}, {"environment": {"version": 1, "type": "doc", "content": []}}),

@@ -32,7 +32,6 @@ class JiraClient:
     """
 
     def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None) -> None:
-        self.brief_max = settings.mcp_jira_brief_max
         connection = ("jira_url", "jira_email", "jira_token")
         self._missing = [name.upper() for name in connection if not getattr(settings, name)]
         self._http = httpx2.Client(
@@ -58,6 +57,10 @@ class JiraClient:
 
     def get_list(self, path: str, *, params: dict[str, Any] | None = None) -> list[Any]:
         return _array(self._send("GET", path, params=params))
+
+    def fetch(self, path: str, *, json: Any) -> dict[str, Any]:
+        """For a POST that only reads, so that an error does not speak of a change."""
+        return _object(self._send("POST", path, json=json))
 
     @contextmanager
     def stream(self, path: str, *, params: dict[str, Any]) -> Iterator[httpx2.Response]:

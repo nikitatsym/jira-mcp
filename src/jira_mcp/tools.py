@@ -1,3 +1,4 @@
+import itertools
 import json
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
@@ -5,11 +6,10 @@ from importlib.metadata import version
 from typing import Annotated, Any
 
 import httpx2
-from mcp_plinth import ROOT, UNSET, APIError, InputFile, Server, ToolError, Unset
+from mcp_plinth import ROOT, UNSET, APIError, InputFile, Server, ToolError, Unset, with_brief
 from pydantic import Field
 
 from . import short
-from .brief import BRIEF_RULE, require_brief
 from .client import JiraClient
 from .config import Settings
 from .inputs import AccountId, AttachmentId, FieldActions, Moment, OnlyFor, PathId, Visibility
@@ -78,6 +78,31 @@ def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
     if got != size:
         more = "more than " if got > size else f"{got} of "
         raise APIError(200, "GET", path, f"got {more}the {size} bytes that the attachment has")
+
+
+def _with_descriptions(found: dict[str, Any]) -> dict[str, Any]:
+    """The issues of the Agile API with their descriptions, which it has only in wiki markup."""
+    ids = short.rows(found.get("issues"), "issues", id_of)
+    # Jira takes at most 100 issues in a request.
+    pages = [
+        get_client().fetch(
+            "/rest/api/3/issue/bulkfetch",
+            json={"issueIdsOrKeys": [*some], "fields": ["description"]},
+        )
+        for some in itertools.batched(ids, 100)
+    ]
+    shown = {
+        issue_id: fields
+        for page in pages
+        for issue_id, fields in short.rows(
+            page.get("issues"), "issues", lambda row: (id_of(row), fields_of(row))
+        )
+    }
+    issues = [
+        row | {"fields": fields_of(row) | shown.get(issue_id, {})}
+        for issue_id, row in zip(ids, found["issues"], strict=True)
+    ]
+    return found | {"issues": issues}
 
 
 def _fields_csv(fields: Iterable[str]) -> str:
@@ -161,10 +186,12 @@ def search_issues(
 ) -> dict[str, Any]:
     """Search issues with JQL, page by page.
 
-    A new or changed issue is found only after a while.
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    A new or changed issue is found only after a while. A project, a field or a value that does not
+    exist gives no rows and no error, so check the names if there are none.
     """
     params: dict[str, Any] = {"jql": jql, "maxResults": limit}
-    params["fields"] = short.ISSUE_FIELDS if fields is UNSET else fields
+    params["fields"] = f"{short.ISSUE_FIELDS},description" if fields is UNSET else fields
     if next_page_token is not UNSET:
         params["nextPageToken"] = next_page_token
     found = get_client().get("/rest/api/3/search/jql", params=params)
@@ -350,22 +377,28 @@ def list_sprints(
 
 @server.op(jira_read)
 def get_sprint_issues(sprint_id: int, limit: Limit = 20) -> dict[str, Any]:
-    """Get the first issues in a sprint. SearchIssues with sprint = <id> has all, page by page."""
+    """Get the first issues in a sprint. SearchIssues with sprint = <id> has all, page by page.
+
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    """
     found = get_client().get(
         f"/rest/agile/1.0/sprint/{sprint_id}/issue",
         params={"maxResults": limit, "fields": short.ISSUE_FIELDS},
     )
-    return short.page(found, "issues", short.issue)
+    return short.page(_with_descriptions(found), "issues", short.issue)
 
 
 @server.op(jira_read)
 def get_board_backlog(board_id: int, limit: Limit = 20) -> dict[str, Any]:
-    """Get the first issues in the backlog of a board."""
+    """Get the first issues in the backlog of a board.
+
+    In a row brief is the <brief>summary</brief> in the description, or null if there is none.
+    """
     found = get_client().get(
         f"/rest/agile/1.0/board/{board_id}/backlog",
         params={"maxResults": limit, "fields": short.ISSUE_FIELDS},
     )
-    return short.page(found, "issues", short.issue)
+    return short.page(_with_descriptions(found), "issues", short.issue)
 
 
 @server.op(jira_read)
@@ -473,15 +506,12 @@ def _shared_fields(
     }
 
 
-_DESCRIPTION = f"Plain text, no markdown. {BRIEF_RULE}"
-
-
 @server.op(jira_write)
 def create_issue(
     project_key: str,
     issue_type: Annotated[str, Field(description="Name from jira_read.ListIssueTypes.")],
     summary: str,
-    description: Annotated[str | Unset, Field(description=_DESCRIPTION)] = UNSET,
+    description: Annotated[str | Unset, with_brief("Plain text, no markdown.")] = UNSET,
     priority: Priority = UNSET,
     assignee: Assignee = UNSET,
     reporter: Reporter = UNSET,
@@ -506,8 +536,6 @@ def create_issue(
     Of a description, an environment and custom fields it is only checked that Jira shows them. The
     project, the issue type and a user that Jira picks itself are not checked.
     """
-    if description is not UNSET:
-        require_brief(description, get_client().brief_max)
     named = {
         "project": project_key,
         "issuetype": issue_type,
@@ -546,7 +574,7 @@ def update_issue(
     issue_key: PathId,
     summary: str | Unset = UNSET,
     description: Annotated[
-        str | None | Unset, Field(description=f"{_DESCRIPTION} null clears the description.")
+        str | None | Unset, with_brief("Plain text, no markdown. null clears the description.")
     ] = UNSET,
     labels: Labels = UNSET,
     components: Components = UNSET,
@@ -573,8 +601,6 @@ def update_issue(
         )
     if custom_fields is not UNSET and "parent" in custom_fields:
         raise ToolError("Nothing was sent: UpdateIssue does not change the parent of an issue.")
-    if description is not UNSET and description is not None:
-        require_brief(description, get_client().brief_max)
     named = {"summary": summary, "description": description} | _shared_fields(
         priority, assignee, reporter, due_date, environment, labels, components, fix_versions,
         affects_versions,

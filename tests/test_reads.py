@@ -2,12 +2,14 @@
 
 from typing import Any
 
+import httpx2
 import pytest
 from conftest import Agent, Jira
 from test_create_issue import adf
 
 ISSUE = "/rest/api/3/issue/X-1"
 SEARCH = "/rest/api/3/search/jql"
+BULK = "/rest/api/3/issue/bulkfetch"
 ROW = {
     "id": "1",
     "key": "X-1",
@@ -28,6 +30,11 @@ SHORT = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_descriptions(jira: Jira) -> None:
+    jira.on("POST", BULK, {"issues": []})
+
+
 def test_a_search_gives_short_rows_on_every_page(jira: Jira, agent: Agent) -> None:
     jira.on("GET", SEARCH, {"issues": [ROW], "nextPageToken": "t-2", "isLast": False})
 
@@ -37,7 +44,7 @@ def test_a_search_gives_short_rows_on_every_page(jira: Jira, agent: Agent) -> No
 
     assert first == second == {"issues": [SHORT], "nextPageToken": "t-2", "isLast": False}
     one, two = (request.url.params for request in jira.requests)
-    fields = "assignee,description,issuetype,key,labels,priority,status,summary,updated"
+    fields = "assignee,issuetype,key,labels,priority,status,summary,updated,description"
     assert dict(one) == {"jql": "project = X", "maxResults": "20", "fields": fields}
     assert dict(two) == dict(one) | {"maxResults": "0", "nextPageToken": "t-2"}
 
@@ -294,15 +301,84 @@ LISTS: list[tuple[str, dict[str, Any], str, str, Any]] = [
 BARE = ("ListStatuses", "ListFields", "SearchUsers")
 
 
-@pytest.mark.parametrize("operation", ["SearchIssues", "GetSprintIssues", "GetBoardBacklog"])
-def test_the_description_of_an_issue_stays_out_of_its_row(
-    jira: Jira, agent: Agent, operation: str
+DESCRIPTIONS: dict[str, tuple[Any, str | None]] = {
+    "1": (adf("<brief>Login fails</brief>"), "Login fails"),
+    "2": (
+        {"type": "doc", "content": [
+            _paragraph(_text("<brief>Login "), _text("fails", "strong"), _text(" after\ta reset</brief>")),
+            _paragraph(_text("The rest.")),
+        ]},
+        "Login fails after a reset",
+    ),
+    "3": ({"type": "doc", "content": [_paragraph(_text("<brief>one")), _paragraph(_text("two</brief>"))]}, "one two"),
+    "4": (adf("no tag"), None),
+    "5": (None, None),
+}
+
+
+def test_a_search_shows_the_brief_in_the_place_of_the_description(jira: Jira, agent: Agent) -> None:
+    rows = [{"key": f"X-{n}", "fields": {"summary": "s", "description": d}} for n, (d, _) in DESCRIPTIONS.items()]
+    jira.on("GET", SEARCH, {"issues": rows})
+    assert agent.call("jira_read", "SearchIssues", jql="x") == {
+        "issues": [{"key": f"X-{n}", "summary": "s", "brief": brief} for n, (_, brief) in DESCRIPTIONS.items()]
+    }
+    assert agent.call("jira_read", "SearchIssues", jql="x", fields="summary,description") == {"issues": rows}
+
+
+agile = pytest.mark.parametrize(
+    ("operation", "params", "path"),
+    [
+        ("GetSprintIssues", {"sprint_id": 4}, "/rest/agile/1.0/sprint/4/issue"),
+        ("GetBoardBacklog", {"board_id": 5}, "/rest/agile/1.0/board/5/backlog"),
+    ],
+)
+
+
+@agile
+def test_the_agile_lists_take_the_brief_from_the_document_and_not_from_wiki_markup(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
 ) -> None:
-    _, params, path, name, _ = next(entry for entry in LISTS if entry[0] == operation)
-    fields = {"summary": "s", "description": adf("long")}
-    jira.on("GET", path, {name: [{"key": "X-1", "fields": fields}]})
-    assert agent.call("jira_read", operation, **params) == {name: [{"key": "X-1", "summary": "s"}]}
-    assert "description" in jira.requests[0].url.params["fields"].split(",")
+    ids = [*DESCRIPTIONS, "6"]
+    jira.on("GET", path, {"issues": [{"id": n, "key": f"X-{n}", "fields": {"summary": "s"}} for n in ids]})
+    documents = [{"id": n, "key": f"X-{n}", "fields": {"description": d}} for n, (d, _) in DESCRIPTIONS.items()]
+    jira.on("POST", BULK, {"issues": documents[::-1]})
+
+    assert agent.call("jira_read", operation, **params) == {
+        "issues": [
+            *({"key": f"X-{n}", "summary": "s", "brief": brief} for n, (_, brief) in DESCRIPTIONS.items()),
+            # Jira does not show this one any more, so nothing is known of its description.
+            {"key": "X-6", "summary": "s"},
+        ]
+    }
+    assert "description" not in jira.requests[0].url.params["fields"].split(",")
+    assert jira.sent("POST") == [{"issueIdsOrKeys": ids, "fields": ["description"]}]
+
+
+@agile
+def test_descriptions_are_fetched_by_the_hundred(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
+) -> None:
+    def documents(_: httpx2.Request) -> httpx2.Response:
+        asked = jira.sent("POST")[-1]["issueIdsOrKeys"]
+        shown = [{"id": n, "fields": {"description": adf(f"<brief>{n}</brief>")}} for n in asked]
+        return httpx2.Response(200, json={"issues": shown})
+
+    jira.on("POST", BULK, documents)
+    for count, requests in ((0, []), (100, [100]), (101, [100, 1])):
+        jira.requests.clear()
+        jira.on("GET", path, {"issues": [{"id": str(n), "key": f"X-{n}", "fields": {}} for n in range(count)]})
+        rows = agent.call("jira_read", operation, **params, limit=1000)["issues"]
+        assert rows == [{"key": f"X-{n}", "brief": str(n)} for n in range(count)]
+        assert [len(sent["issueIdsOrKeys"]) for sent in jira.sent("POST")] == requests
+
+
+@agile
+def test_without_the_descriptions_a_list_is_an_error_and_no_change(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
+) -> None:
+    jira.on("GET", path, {"issues": [ROW]})
+    jira.on("POST", BULK, httpx2.Response(502, text="bad gateway"))
+    assert agent.refusal("jira_read", operation, **params) == f"API 502 POST {BULK}: bad gateway"
 
 
 @pytest.mark.parametrize(("operation", "params", "path", "name", "row"), LISTS)

@@ -30,8 +30,7 @@ def saves(jira: Jira) -> None:
 
 
 FIELDS: list[tuple[dict[str, Any], dict[str, Any]]] = [
-    ({"description": "text"}, {"description": adf("text")}),
-    ({"description": ""}, {"description": adf("")}),
+    ({"description": "<brief>b</brief>"}, {"description": adf("<brief>b</brief>")}),
     ({"environment": "prod"}, {"environment": adf("prod")}),
     ({"environment": None}, {"environment": None}),
     ({"priority": "High"}, {"priority": {"name": "High"}}),

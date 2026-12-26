@@ -1,58 +1,60 @@
-"""The <brief> limit belongs to the instance that serves the call, not to the process."""
+"""The <brief> that a description has to have; what lists show of it is in test_reads.py."""
 
-import httpx2
+import importlib
+import sys
+
 import pytest
-from conftest import Jira, agent_of
+from conftest import Agent, Jira, agent_of
+from test_saved_fields import PARAMS, shows, writes
 
-ISSUE = "/rest/api/3/issue/X-1"
-EIGHT = "<brief>eight ch</brief>"
-
-writes = pytest.mark.parametrize(
-    ("operation", "params"),
-    [
-        ("CreateIssue", {"project_key": "X", "issue_type": "Task", "summary": "s"}),
-        ("UpdateIssue", {"issue_key": "X-1", "summary": "s"}),
-    ],
-)
+TOLD = "Include a <brief>summary</brief> of at most 100 characters, which lists show."
+MISSING = "must contain a <brief>summary</brief> of at most 100 characters"
 
 
-@pytest.fixture
-def accepting(jira: Jira) -> Jira:
-    issue = {"key": "X-1", "fields": {"summary": "s", "description": {}}}
-    jira.on("POST", "/rest/api/3/issue", httpx2.Response(201, json={"key": "X-1"}))
-    jira.on("GET", ISSUE, issue)
-    jira.on("PUT", ISSUE, issue)
-    return jira
-
-
-@writes
-def test_each_instance_applies_its_own_limit(
-    accepting: Jira, operation: str, params: dict[str, str]
-) -> None:
-    strict = accepting.client(mcp_jira_brief_max=5)
-    lax = accepting.client(mcp_jira_brief_max=8, jira_url="https://lax.example")
-    with agent_of(strict) as one, agent_of(lax) as two:
-        text = one.refusal("jira_write", operation, **params, description=EIGHT)
-        assert "the <brief> has 8 characters, and this server takes 5" in text
-        assert accepting.requests == []
-
-        two.call("jira_write", operation, **params, description=EIGHT)
-        assert {request.url.host for request in accepting.requests} == {"lax.example"}
+@pytest.fixture(autouse=True)
+def accepting(jira: Jira) -> None:
+    shows(jira, {"description": {}})
 
 
 @writes
 @pytest.mark.parametrize(
-    "description", ["no tag", "", "<brief>not closed", "<brief></brief>", "<brief> \n </brief> text"]
+    ("description", "why"),
+    [
+        ("no tag", MISSING),
+        ("", MISSING),
+        (f"<brief>{'x' * 101}</brief>", "the <brief> has 101 characters, at most 100 are allowed"),
+    ],
 )
-def test_a_description_without_a_brief_is_refused_unless_the_limit_is_0(
-    accepting: Jira, operation: str, params: dict[str, str], description: str
+def test_a_description_without_a_short_brief_is_refused_before_any_request(
+    jira: Jira, agent: Agent, operation: str, description: str, why: str
 ) -> None:
-    with agent_of(accepting.client(mcp_jira_brief_max=7)) as agent:
-        text = agent.refusal("jira_write", operation, **params, description=description)
-        assert "needs a <brief>one-line summary</brief> of at most 7 characters" in text
-        agent.call("jira_write", operation, **params)
-    sent = accepting.sent("POST") + accepting.sent("PUT")
-    assert [body["fields"].keys() & {"description"} for body in sent] == [set()]
+    params = PARAMS[operation] | {"description": description}
+    assert f"  - description - {why} (got " in agent.refusal("jira_write", operation, **params)
+    assert jira.requests == []
 
-    with agent_of(accepting.client(mcp_jira_brief_max=0)) as agent:
-        agent.call("jira_write", operation, **params, description=description)
+
+@writes
+def test_a_description_may_be_omitted_and_its_brief_is_explained(
+    jira: Jira, agent: Agent, operation: str
+) -> None:
+    longest = {"description": f"<brief>{'x' * 100}</brief>"}
+    for params in (PARAMS[operation], PARAMS[operation] | longest):
+        agent.call("jira_write", operation, **params)
+    sent = [body["fields"] for body in jira.sent("POST") + jira.sent("PUT")]
+    assert ["description" in fields for fields in sent] == [False, True]
+
+    schema = agent.call("jira_write", "schema", op=operation)
+    assert schema["properties"]["description"]["description"].endswith(TOLD)
+    assert TOLD in agent.text("jira_write", "help", {"search": operation})
+
+
+@writes
+def test_the_limit_is_that_of_the_process(
+    jira: Jira, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    monkeypatch.setenv("MCP_BRIEF_MAX", "0")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "jira_mcp"]:
+        monkeypatch.delitem(sys.modules, name)
+    server = importlib.import_module("jira_mcp.tools").server
+    with agent_of(jira.client(), server) as agent:
+        agent.call("jira_write", operation, **PARAMS[operation], description="no tag")

@@ -62,6 +62,7 @@ _CLIENT_VERBS = {
     "get": "GET",
     "get_list": "GET",
     "stream": "GET",
+    "fetch": "POST",
     "post": "POST",
     "post_object": "POST",
     "upload": "POST",
@@ -69,8 +70,6 @@ _CLIENT_VERBS = {
     "put_object": "PUT",
     "delete": "DELETE",
 }
-# Client attributes that are plain data: reading one makes no call.
-_CLIENT_DATA = frozenset({"brief_max"})
 # Client kwarg carrying a named body -> the media kind it lands in.
 _BODY_KWARGS = {"json": "json", "files": "form"}
 _NO_PAYLOAD_KWARGS = frozenset({"look"})
@@ -80,7 +79,9 @@ _PLUMBING = frozenset({"get_client"})
 # Of httpx2 only the types of answers and errors are no way to make a request.
 _WIRE_MARKER = re.compile(r"get_client\(|httpx2\.(?!Response\b|\w*Error\b)")
 
-OPERATIONS = {op.run.__name__: op.run for op in server.operations}
+# A helper that makes a request is read like an operation.
+_HELPERS = (tools._with_descriptions,)
+OPERATIONS = {fn.__name__: fn for fn in (*(op.run for op in server.operations), *_HELPERS)}
 
 # Statically unknown payload: an object the caller hands over whole.
 _OPAQUE: None = None
@@ -155,7 +156,7 @@ class _OpExtractor:
             elif isinstance(fn, ast.Name):
                 self._check_helper(fn.id)
         for attribute in attributes:
-            if id(attribute) not in called and attribute.attr not in _CLIENT_DATA:
+            if id(attribute) not in called:
                 self._block(f"client method {attribute.attr!r} is passed around, not called here")
         self._check_bound_clients(reached)
         return [] if self.blocked else found

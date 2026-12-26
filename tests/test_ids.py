@@ -16,8 +16,9 @@ BY_FUNCTION = {operation.run.__name__: operation for operation in server.operati
 
 def _strings_in_paths() -> Iterator[tuple[str, str, str]]:
     """The group, the operation and the param, for every param in a path that is no number."""
-    for function, calls in extract_ops().analyzed.items():
-        operation = BY_FUNCTION[function]
+    analyzed = extract_ops().analyzed
+    for function, operation in BY_FUNCTION.items():
+        calls = analyzed.get(function, [])
         params = params_schema(operation.params)["properties"]
         in_paths = {name for call in calls for name in re.findall(r"{(\w+)}", call.path)}
         for name in sorted(in_paths & params.keys()):

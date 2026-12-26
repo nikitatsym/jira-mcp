@@ -135,8 +135,3 @@ def test_the_version_tool_checks_anew_and_explains_a_failure(jira: Jira) -> None
 
     assert failed.is_error
     assert text_of(failed) == f"API 401 GET {MYSELF}: Client must be authenticated"
-
-
-def test_a_negative_brief_limit_is_no_setting() -> None:
-    with pytest.raises(ValueError, match="greater than or equal to 0"):
-        Settings(mcp_jira_brief_max=-1)

@@ -42,7 +42,7 @@ def test_only_what_is_passed_changes_and_null_clears(
     ("params", "matched", "not_compared"),
     [
         ({"due_date": "2027-01-15", "labels": ["a"]}, ["due_date", "labels"], []),
-        ({"summary": "s", "description": "text"}, ["summary"], ["description"]),
+        ({"summary": "s", "description": "<brief>b</brief>"}, ["summary"], ["description"]),
         ({"description": None, "environment": None}, ["description", "environment"], []),
         ({"fix_versions": ["1"], "affects_versions": [], "components": ["a"]},
          ["components", "fix_versions", "affects_versions"], []),

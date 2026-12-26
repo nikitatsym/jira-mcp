@@ -11,9 +11,12 @@ import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from mcp.types import CallToolResult, TextContent
-from mcp_plinth import LocalFiles, use_files
+from mcp_plinth import LocalFiles, Server, use_files
 from mcp_plinth.files import current_files
 from mcp_plinth.testing import Session, connect
+
+# The schemas tell the limit of a <brief>, so it has to go before the server is imported.
+os.environ.pop("MCP_BRIEF_MAX", None)
 
 from jira_mcp import JiraClient, Settings
 from jira_mcp.tools import server
@@ -131,7 +134,7 @@ def text_of(result: CallToolResult) -> str:
 
 
 @contextmanager
-def agent_of(client: JiraClient | None) -> Iterator[Agent]:
+def agent_of(client: JiraClient | None, server: Server[Any, Any] = server) -> Iterator[Agent]:
     """An agent whose session lives in a background event loop, so that tests stay synchronous."""
     with (
         start_blocking_portal() as portal,
@@ -147,8 +150,8 @@ def jira() -> Jira:
 
 @pytest.fixture
 def agent(jira: Jira) -> Iterator[Agent]:
-    """An agent of the synthetic Jira, whose descriptions need no <brief>."""
-    with agent_of(jira.client(mcp_jira_brief_max=0)) as calls:
+    """An agent of the synthetic Jira."""
+    with agent_of(jira.client()) as calls:
         yield calls
 
 

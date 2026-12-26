@@ -6,13 +6,13 @@ A row that cannot be read is an error. Left out, it would look as if there were 
 from collections.abc import Callable
 from typing import Any
 
-from mcp_plinth import ToolError
+from mcp_plinth import ToolError, brief_of
 
 from .outcome import explained
 from .prepare import plain_text
 from .saved import fields_of, id_of
 
-ISSUE_FIELDS = "assignee,description,issuetype,key,labels,priority,status,summary,updated"
+ISSUE_FIELDS = "assignee,issuetype,key,labels,priority,status,summary,updated"
 
 _PREVIEW = 200
 
@@ -80,11 +80,15 @@ def status(row: dict[str, Any]) -> dict[str, Any]:
 def issue(row: dict[str, Any]) -> dict[str, Any]:
     fields = fields_of(row)
     names = {"status": "name", "priority": "name", "issuetype": "name", "assignee": "displayName"}
-    return (
+    short = (
         {"key": id_of(row, "key")}
         | only("summary", "updated", "labels")(fields)
         | {name: _name(fields[name], key) for name, key in names.items() if name in fields}
     )
+    if "description" in fields:
+        description = fields["description"]
+        short["brief"] = None if description is None else brief_of(plain_text(description))
+    return short
 
 
 def comment(row: dict[str, Any]) -> dict[str, Any]:
