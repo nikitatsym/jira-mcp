@@ -151,7 +151,7 @@ def _is_as_asked(asked: Visibility, got: dict[str, Any]) -> bool:
 
 
 def refuse_if_restricted(comment_id: str, comment: dict[str, Any]) -> None:
-    """Only a comment that Jira shows without the key `visibility` is known to be open."""
+    """A comment passes for open only if Jira shows it without the key `visibility`."""
     if id_of(comment) != comment_id:
         raise ValueError(f"the answer is not about the comment {comment_id}")
     if "visibility" not in comment:

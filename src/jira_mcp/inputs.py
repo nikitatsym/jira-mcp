@@ -13,8 +13,7 @@ from pydantic import (
     with_config,
 )
 
-# For what goes into a path, where ".." or a slash would lead to another endpoint: with ".." for the
-# id, the deletion of a comment would delete the issue.
+# With ".." for the id in its path, the deletion of a comment would delete the issue.
 PathId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
 
 AttachmentId = Annotated[

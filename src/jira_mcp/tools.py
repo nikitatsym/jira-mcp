@@ -1,5 +1,3 @@
-"""The operations of the server; each one makes its requests itself, so that the tests can read them."""
-
 import json
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
@@ -36,16 +34,13 @@ server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
 
 
-# What to do after a write whose outcome is not known
-
-
 def _read(operation: str, **params: str) -> str:
-    """The call that shows it."""
+    """A call of jira_read as the agent has to write it."""
     return f'jira_read(operation="{operation}", params={json.dumps(params)})'
 
 
 def _read_page(issue_key: str, field: str) -> str:
-    """The same for what Jira shows only a page of."""
+    """For comments and worklogs, of which Jira shows only a page."""
     call = _read("GetIssue", issue_key=issue_key, fields=field)
     return f"{call}. If its total is more than what it shows, look in Jira itself"
 
@@ -85,8 +80,6 @@ def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
 def _fields_csv(fields: Iterable[str]) -> str:
     return ",".join(sorted(fields))
 
-
-# Groups
 
 _USAGE = """
 
@@ -137,16 +130,10 @@ jira_delete = server.group(
 )
 
 
-# Standalone
-
-
 @server.op(ROOT)
 def jira_version() -> dict[str, Any]:
     """Get the Jira MCP server version and service status."""
     return {"mcp": version("jira-mcp"), "service": get_client().check()}
-
-
-# Read operations
 
 
 Limit = Annotated[
@@ -403,10 +390,6 @@ def download_attachment(attachment_id: AttachmentId) -> dict[str, Any]:
         return server.save_file(name, _whole_file(response, size))
 
 
-# Write operations
-
-
-# The fields that a new issue and an update share.
 Priority = Annotated[
     str | None | Unset,
     Field(description="Name such as High. null clears it, where the project allows."),
@@ -463,7 +446,6 @@ def _shared_fields(
     fix_versions: FixVersions,
     affects_versions: AffectsVersions,
 ) -> dict[str, Any]:
-    """These params by the name of their field in Jira."""
     return {
         "priority": priority,
         "assignee": assignee,
@@ -770,9 +752,6 @@ def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
         return short.rows(uploaded, "attachments", lambda row: row | {"id": id_of(row)})
 
 
-# Execute operations (state changes on existing issues)
-
-
 @server.op(jira_execute)
 def transition_issue(
     issue_key: PathId,
@@ -875,9 +854,6 @@ def unassign_issue(issue_key: PathId) -> None:
         received = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "assignee"})
         if (got := _assignee(received)) is not None:
             raise ToolError(f"{issue_key} is still assigned to {got!r}.")
-
-
-# Delete operations
 
 
 @server.op(jira_delete)

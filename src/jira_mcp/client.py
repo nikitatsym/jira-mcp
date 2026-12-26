@@ -80,7 +80,6 @@ class JiraClient:
         return self._change(_array, "POST", path, look, **request)
 
     def put(self, path: str, *, json: Any, look: str) -> Any:
-        """As `post`."""
         return self._change(_parsed_if_any, "PUT", path, look, json=json)
 
     def put_object(
@@ -89,7 +88,6 @@ class JiraClient:
         return self._change(_object, "PUT", path, look, json=json, params=params)
 
     def delete(self, path: str, *, look: str, params: dict[str, Any] | None = None) -> Any:
-        """As `post`."""
         return self._change(_parsed_if_any, "DELETE", path, look, params=params)
 
     def _change[T](
