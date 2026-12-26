@@ -1,11 +1,13 @@
 """Jira may answer with success and still ignore or change what was sent: compare what it shows."""
 
+import itertools
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from mcp_plinth import UNSET, InputFile, ToolError, Unset
 
 from .inputs import Visibility
+from .prepare import plain_text
 
 _UNCLEAR = object()
 """A value that cannot be compared, such as a priority by its id where the answer is to have a name."""
@@ -140,33 +142,33 @@ def check_attached(uploaded: list[Any], file: InputFile) -> None:
         )
 
 
-def comments_before(transition_id: str, issue: dict[str, Any]) -> int:
-    """How many comments the issue has; refuse a transition with which Jira would drop another."""
-    offered = issue.get("transitions")
+def check_takes_comment(transition_id: str, answer: dict[str, Any]) -> None:
+    """Refuse a transition unless Jira shows its screen: without one Jira would drop a comment."""
+    offered = answer.get("transitions")
     if not isinstance(offered, list) or not all(isinstance(row, dict) for row in offered):
         raise ValueError("the answer has no list of transitions")
-    if any(row.get("id") == transition_id and row.get("hasScreen") is False for row in offered):
+    found = [row for row in offered if row.get("id") == transition_id]
+    if not found:
         raise ToolError(
-            f"The transition {transition_id} has no screen, and then Jira drops a comment without an "
-            "error. Make the transition without it, then add it with jira_write.AddComment."
+            f"The issue does not offer the transition {transition_id} now, see "
+            "jira_read.GetIssueTransitions."
         )
-    return _comment_count(issue)
-
-
-def check_comment_added(before: int, issue: dict[str, Any]) -> None:
-    if _comment_count(issue) <= before:
+    if any(row.get("hasScreen") is not True for row in found):
         raise ToolError(
-            "Jira has dropped the comment, the issue has no more of them than before. Add it with "
+            f"Jira does not show a screen for the transition {transition_id}, and without one it "
+            "drops a comment without an error. Make the transition without it, then add it with "
             "jira_write.AddComment."
         )
 
 
-def _comment_count(issue: dict[str, Any]) -> int:
-    comments = fields_of(issue).get("comment")
-    total = comments.get("total") if isinstance(comments, dict) else None
-    if type(total) is int:
-        return total
-    raise ValueError("the answer does not tell how many comments the issue has")
+def check_comment_added(text: str, known: set[str], newest: list[dict[str, Any]]) -> None:
+    """`known` are the ids from before, `newest` the comments of now, the newest first.
+
+    What comes after a known one is older than it, also if it was not among the known.
+    """
+    new = itertools.takewhile(lambda comment: comment["id"] not in known, newest)
+    if not any(plain_text(comment.get("body")) == text for comment in new):
+        raise ToolError("Jira does not show a new comment with the text that was sent.")
 
 
 def check_text(

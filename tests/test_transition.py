@@ -7,11 +7,16 @@ import pytest
 from conftest import Agent, Jira
 from test_create_issue import adf
 
+OFFERED = ("GET", "/rest/api/3/issue/X-1/transitions")
+COMMENTS = ("GET", "/rest/api/3/issue/X-1/comment")
 MOVE = ("POST", "/rest/api/3/issue/X-1/transitions")
 READ = ("GET", "/rest/api/3/issue/X-1")
 PARAMS = {"issue_key": "X-1", "transition_id": "31"}
 COMMENT = [{"add": {"body": adf("done")}}]
 SCREENS = [{"id": "31", "hasScreen": True}, {"id": "21", "hasScreen": False}]
+OLD = {"id": "7", "body": adf("done")}
+OURS = {"id": "9", "body": adf("done")}
+FOREIGN = {"id": "8", "body": adf("unrelated")}
 WORKLOG = {"timeSpent": "1h", "started": "2026-06-08T10:00:00.000+0000", "comment": adf("tested")}
 ROLE = {"type": "role", "value": "Administrators"}
 
@@ -20,19 +25,31 @@ ROLE = {"type": "role", "value": "Administrators"}
 def moves(jira: Jira) -> None:
     """Jira makes the transition, sets the fields and adds the comment."""
 
-    def saved(request: httpx2.Request) -> httpx2.Response:
-        if "expand" in request.url.params:
-            assert dict(request.url.params) == {"fields": "comment", "expand": "transitions"}
-            return httpx2.Response(200, json={"transitions": SCREENS, "fields": {"comment": {"total": 1}}})
+    def saved(_: httpx2.Request) -> httpx2.Response:
         body = jira.sent("POST")[-1]
         update = body.get("update", {}).items()
         fields = {name: action["set"] for name, [action, *_] in update if "set" in action}
-        if "comment" in body.get("update", {}):
-            fields["comment"] = {"total": 2}
         return httpx2.Response(200, json={"fields": body.get("fields", {}) | fields})
+
+    def offered(request: httpx2.Request) -> httpx2.Response:
+        asked = request.url.params["transitionId"]
+        return httpx2.Response(200, json={"transitions": [t for t in SCREENS if t["id"] == asked]})
 
     jira.on(*MOVE, httpx2.Response(204))
     jira.on(*READ, saved)
+    jira.on(*OFFERED, offered)
+    comments(jira, [OLD], [OURS, OLD])
+
+
+def comments(jira: Jira, before: Any, after: Any) -> None:
+    """What Jira answers before and after the transition: the comments, the newest first, or a response."""
+
+    def shown(request: httpx2.Request) -> httpx2.Response:
+        assert dict(request.url.params) == {"orderBy": "-created", "maxResults": "20"}
+        found = after if MOVE in jira.calls else before
+        return httpx2.Response(200, json={"comments": found}) if isinstance(found, list) else found
+
+    jira.on(*COMMENTS, shown)
 
 
 @pytest.mark.parametrize(
@@ -41,7 +58,7 @@ def moves(jira: Jira) -> None:
         ({}, {}, None),
         ({"resolution": "Done"}, {"fields": {"resolution": {"name": "Done"}}}, "resolution"),
         ({"resolution": None}, {"fields": {"resolution": None}}, "resolution"),
-        ({"comment": "done"}, {"update": {"comment": COMMENT}}, "comment"),
+        ({"comment": "done"}, {"update": {"comment": COMMENT}}, None),
         ({"update": {"worklog": [{"add": WORKLOG}]}}, {"update": {"worklog": [{"add": WORKLOG}]}}, None),
         ({"update": {"worklog": [{"remove": {"id": "9"}}]}}, {"update": {"worklog": [{"remove": {"id": "9"}}]}}, None),
         ({"fields": {"b": None, "a": []}}, {"fields": {"b": None, "a": []}}, "a,b"),
@@ -61,7 +78,7 @@ def moves(jira: Jira) -> None:
                 "fields": {"resolution": {"name": "Done"}, "a": 1},
                 "update": {"comment": COMMENT, "b": [{"add": 1}], "c": [{"set": 2}]},
             },
-            "a,c,comment,resolution",
+            "a,c,resolution",
         ),
     ],
 )
@@ -71,58 +88,129 @@ def test_the_changes_go_along_and_the_values_that_are_set_are_read_back(
     assert agent.call("jira_execute", "TransitionIssue", **PARAMS, **params) == {"status": "ok"}
 
     assert jira.sent("POST") == [{"transition": {"id": "31"}} | sent]
-    look_first = [READ] if "comment" in params else []
-    assert jira.calls == [*look_first, MOVE, *([] if read is None else [READ])]
+    with_comment = "comment" in params
+    before, after = ([OFFERED, COMMENTS], [COMMENTS]) if with_comment else ([], [])
+    assert jira.calls == [*before, MOVE, *after, *([] if read is None else [READ])]
     if read is not None:
         assert jira.requests[-1].url.params["fields"] == read
 
 
-def test_a_comment_that_jira_would_drop_is_refused_before_the_transition(
-    jira: Jira, agent: Agent
+@pytest.mark.parametrize("screen", [{"hasScreen": False}, {"hasScreen": None}, {"hasScreen": "true"}, {}])
+def test_a_comment_needs_a_transition_that_jira_shows_with_a_screen(
+    jira: Jira, agent: Agent, screen: dict[str, Any]
 ) -> None:
+    jira.on(*OFFERED, {"transitions": [{"id": "31", "hasScreen": True}, {"id": "21"} | screen]})
     params = {"issue_key": "X-1", "transition_id": "21"}
     text = agent.refusal("jira_execute", "TransitionIssue", **params, comment="done")
-    assert "The transition 21 has no screen, and then Jira drops a comment" in text
+    assert "Jira does not show a screen for the transition 21, and without one it drops a comment" in text
     assert "jira_write.AddComment" in text
     assert "The transition was not made." in text
-    assert jira.calls == [READ]
+    assert jira.calls == [OFFERED]
 
     agent.call("jira_execute", "TransitionIssue", **params)
     assert jira.sent("POST") == [{"transition": {"id": "21"}}]
 
 
-def test_a_comment_that_jira_has_dropped_is_an_error(jira: Jira, agent: Agent) -> None:
-    jira.on(*READ, {"transitions": SCREENS, "fields": {"comment": {"total": 1}}})
-    text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, comment="done")
-    assert "Jira has dropped the comment" in text
-    assert "The transition was made, do not repeat it." in text
-    assert jira.calls == [READ, MOVE, READ]
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ([], [OURS]),
+        ([OLD], [OURS, OLD]),
+        # Others write comments and delete them in the meantime.
+        ([OLD], [OURS]),
+        ([OLD], [FOREIGN, OURS, OLD]),
+        ([OLD], [OURS, FOREIGN, OLD]),
+    ],
+)
+def test_a_comment_is_confirmed_by_its_text_in_a_new_one(
+    jira: Jira, agent: Agent, before: list[Any], after: list[Any]
+) -> None:
+    comments(jira, before, after)
+    assert agent.call("jira_execute", "TransitionIssue", **PARAMS, comment="done") == {"status": "ok"}
+
+
+@pytest.mark.parametrize("text", ["done", " a\tb \n\nc\n", "*x* https://x.example/?a=1 \u00e9"])
+def test_the_text_of_a_comment_is_found_as_it_was_sent(jira: Jira, agent: Agent, text: str) -> None:
+    def shown(_: httpx2.Request) -> httpx2.Response:
+        sent = [body["update"]["comment"][0]["add"] for body in jira.sent("POST")]
+        return httpx2.Response(200, json={"comments": [{"id": "9"} | comment for comment in sent]})
+
+    jira.on(*COMMENTS, shown)
+    agent.call("jira_execute", "TransitionIssue", **PARAMS, comment=text)
 
 
 @pytest.mark.parametrize(
-    ("answer", "refused", "why"),
+    ("before", "after"),
     [
-        (httpx2.Response(403, text="not allowed"), True, "not allowed"),
-        ({"fields": {"comment": {"total": 1}}}, False, "the answer has no list of transitions"),
-        ({"transitions": SCREENS, "fields": {}}, False, "does not tell how many comments"),
-        ({"transitions": SCREENS, "fields": {"comment": {"total": None}}}, False, "does not tell how many"),
+        ([OLD], [OLD]),
+        ([], []),
+        ([], [FOREIGN]),
+        ([OLD], [FOREIGN, OLD]),
+        # The same number as before, but the new one is not ours.
+        ([OLD], [FOREIGN]),
+        # One with the same text that is older than those of the first look.
+        ([FOREIGN], [FOREIGN, OLD]),
     ],
 )
-def test_without_a_look_at_the_transition_no_comment_goes_along(
-    jira: Jira, agent: Agent, answer: Any, refused: bool, why: str
+def test_a_comment_that_is_not_confirmed_is_not_said_to_be_lost(
+    jira: Jira, agent: Agent, before: list[Any], after: list[Any]
 ) -> None:
-    jira.on(*READ, answer)
+    comments(jira, before, after)
+    text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, comment="done")
+    assert text == (
+        "Jira does not show a new comment with the text that was sent.\n"
+        "The transition was made, do not repeat it. The comment is not confirmed: it may be there, so "
+        "look before you add it with jira_write.AddComment: "
+        'jira_read(operation="GetIssue", params={"issue_key": "X-1", "fields": "comment,status"}). '
+        "If its total is more than what it shows, look in Jira itself"
+    )
+    assert jira.calls == [OFFERED, COMMENTS, MOVE, COMMENTS]
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (httpx2.Response(502, text="bad gateway"), True),
+        (httpx2.Response(200, json={}), False),
+        ([{"body": adf("done")}], False),
+        ([{"id": "9"}], False),
+    ],
+)
+def test_an_answer_that_does_not_show_the_new_comments_confirms_nothing(
+    jira: Jira, agent: Agent, answer: Any, refused: bool
+) -> None:
+    comments(jira, [OLD], answer)
+    call = agent.refusal if refused else agent.crash
+    text = call("jira_execute", "TransitionIssue", **PARAMS, comment="done")
+    assert "The transition was made, do not repeat it. The comment is not confirmed" in text
+
+
+@pytest.mark.parametrize(
+    ("step", "answer", "refused", "why"),
+    [
+        (OFFERED, httpx2.Response(403, text="not allowed"), True, "not allowed"),
+        (OFFERED, {"transitions": []}, True, "The issue does not offer the transition 31 now"),
+        (OFFERED, {}, False, "the answer has no list of transitions"),
+        (OFFERED, {"transitions": ["31"]}, False, "the answer has no list of transitions"),
+        (COMMENTS, httpx2.Response(403, text="not allowed"), True, "not allowed"),
+        (COMMENTS, {"total": 0}, False, "the answer has no list comments"),
+        (COMMENTS, {"comments": [{"body": adf("done")}]}, False, "the answer has no id"),
+    ],
+)
+def test_after_an_incomplete_look_no_transition_is_made(
+    jira: Jira, agent: Agent, step: tuple[str, str], answer: Any, refused: bool, why: str
+) -> None:
+    jira.on(*step, answer)
     call = agent.refusal if refused else agent.crash
     text = call("jira_execute", "TransitionIssue", **PARAMS, comment="done")
     assert why in text
     assert "The transition was not made." in text
-    assert jira.calls == [READ]
+    assert MOVE not in jira.calls
 
 
 def test_jira_itself_tells_that_a_transition_is_not_offered(jira: Jira, agent: Agent) -> None:
     jira.on(*MOVE, httpx2.Response(400, text="Transition id '99' is not valid for this issue."))
-    params = {"issue_key": "X-1", "transition_id": "99", "comment": "done"}
-    text = agent.refusal("jira_execute", "TransitionIssue", **params)
+    text = agent.refusal("jira_execute", "TransitionIssue", issue_key="X-1", transition_id="99")
     assert text == f"API 400 POST {MOVE[1]}: Transition id '99' is not valid for this issue."
 
 

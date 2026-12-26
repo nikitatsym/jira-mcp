@@ -26,8 +26,8 @@ from .saved import (
     check_attached,
     check_comment_added,
     check_fields,
+    check_takes_comment,
     check_text,
-    comments_before,
     fields_of,
     id_of,
     restriction_of,
@@ -103,6 +103,14 @@ def _with_descriptions(found: dict[str, Any]) -> dict[str, Any]:
         for issue_id, row in zip(ids, found["issues"], strict=True)
     ]
     return found | {"issues": issues}
+
+
+def _newest_comments(issue_key: str) -> list[dict[str, Any]]:
+    """The newest first, enough of them to tell which ones a change has added."""
+    found = get_client().get(
+        f"/rest/api/3/issue/{issue_key}/comment", params={"orderBy": "-created", "maxResults": 20}
+    )
+    return short.rows(found.get("comments"), "comments", lambda row: row | {"id": id_of(row)})
 
 
 def _fields_csv(fields: Iterable[str]) -> str:
@@ -863,27 +871,31 @@ def transition_issue(
     else:
         look = _read("GetIssue", issue_key=issue_key, fields=sent)
 
-    before = None
+    known: set[str] = set()
     if comment is not UNSET:
         with explained(lambda _: "The transition was not made."):
-            current = get_client().get(
-                f"/rest/api/3/issue/{issue_key}",
-                params={"fields": "comment", "expand": "transitions"},
+            offered = get_client().get(
+                f"/rest/api/3/issue/{issue_key}/transitions",
+                params={"transitionId": transition_id},
             )
-            before = comments_before(transition_id, current)
+            check_takes_comment(transition_id, offered)
+            known = {row["id"] for row in _newest_comments(issue_key)}
     get_client().post(f"/rest/api/3/issue/{issue_key}/transitions", json=body, look=look)
 
-    asked = body_fields | values_set(body_update)
-    if shown := asked.keys() | ({"comment"} if before is not None else set()):
+    if comment is not UNSET:
+        with explained(
+            lambda _: "The transition was made, do not repeat it. The comment is not confirmed: it "
+            f"may be there, so look before you add it with jira_write.AddComment: {look}"
+        ):
+            check_comment_added(comment, known, _newest_comments(issue_key))
+    if asked := body_fields | values_set(body_update):
         with explained(
             lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
         ):
             received = get_client().get(
-                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(shown)}
+                f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(asked)}
             )
             check_fields(asked, received)
-            if before is not None:
-                check_comment_added(before, received)
 
 
 @server.op(jira_execute)

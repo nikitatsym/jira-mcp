@@ -198,33 +198,56 @@ def test_a_worklog_is_shown_as_it_was_added(agent: Agent, new_issue: Callable[..
     assert _field(agent, key, "timetracking")["remainingEstimateSeconds"] == 14400
 
 
-def test_a_comment_on_a_transition_is_added_or_refused(agent: Agent, issue: str) -> None:
-    offered = agent.call("jira_read", "GetIssueTransitions", issue_key=issue)["transitions"]
+def _onward(agent: Agent, key: str, *, screen: bool) -> dict[str, Any]:
+    """A transition to another status, with a screen or without one."""
+    before = _field(agent, key, "status")["id"]
+    offered = agent.call("jira_read", "GetIssueTransitions", issue_key=key)["transitions"]
+    found = [t for t in offered if t["to"]["id"] != before and t["hasScreen"] == screen]
+    assert found, f"the sandbox workflow must offer a transition to another status, {screen=}"
+    onward: dict[str, Any] = found[0]
+    return onward
+
+
+def test_a_comment_and_a_resolution_go_along_with_a_transition_that_has_a_screen(
+    agent: Agent, client: SandboxClient, issue: str
+) -> None:
+    onward = _onward(agent, issue, screen=True)
+    [shown] = client.get(
+        f"{ISSUES}/{issue}/transitions",
+        params={"transitionId": onward["id"], "expand": "transitions.fields"},
+    )["transitions"]
+    assert "resolution" in shown["fields"], "the screen of the transition must have the resolution"
+    resolution = shown["fields"]["resolution"]["allowedValues"][-1]["name"]
+    text = "moved\n\nby a test"
+    # One with the same text from before must not pass for the new one.
+    old = agent.call("jira_write", "AddComment", issue_key=issue, body=text)
+
+    params = {"transition_id": onward["id"], "comment": text, "resolution": resolution}
+    agent.call("jira_execute", "TransitionIssue", issue_key=issue, **params)
+
+    assert _field(agent, issue, "status")["id"] == onward["to"]["id"]
+    assert _field(agent, issue, "resolution")["name"] == resolution
+    first, second = agent.call("jira_read", "GetIssueComments", issue_key=issue)["comments"]
+    assert first["id"] == old["id"] != second["id"]
+    assert first["body"] == second["body"] == text
+
+
+def test_a_comment_on_a_transition_without_a_screen_is_refused(agent: Agent, issue: str) -> None:
+    onward = _onward(agent, issue, screen=False)
     before = _field(agent, issue, "status")["id"]
-    onward = next(t for t in offered if t["to"]["id"] != before)
     params = {"issue_key": issue, "transition_id": onward["id"], "comment": "moved"}
 
-    if onward["hasScreen"]:
-        agent.call("jira_execute", "TransitionIssue", **params)
-    else:
-        text = agent.refusal("jira_execute", "TransitionIssue", **params)
-        assert "has no screen, and then Jira drops a comment" in text
+    text = agent.refusal("jira_execute", "TransitionIssue", **params)
 
-    assert (_field(agent, issue, "status")["id"] != before) == onward["hasScreen"]
-    assert _field(agent, issue, "comment")["total"] == int(onward["hasScreen"])
+    assert "Jira does not show a screen for the transition" in text
+    assert _field(agent, issue, "status")["id"] == before
+    assert _field(agent, issue, "comment")["total"] == 0
 
 
 def test_transition_changes_the_status(agent: Agent, issue: str) -> None:
-    before = _field(agent, issue, "status")["id"]
-    offered = agent.call("jira_read", "GetIssueTransitions", issue_key=issue)["transitions"]
-    onward = [t for t in offered if t["to"]["id"] != before]
-    assert onward, "the sandbox workflow must offer a transition to another status"
-
-    agent.call(
-        "jira_execute", "TransitionIssue", issue_key=issue, transition_id=onward[0]["id"]
-    )
-
-    assert _field(agent, issue, "status")["id"] == onward[0]["to"]["id"]
+    onward = _onward(agent, issue, screen=False)
+    agent.call("jira_execute", "TransitionIssue", issue_key=issue, transition_id=onward["id"])
+    assert _field(agent, issue, "status")["id"] == onward["to"]["id"]
 
 
 def test_priority_change_is_applied(agent: Agent, issue: str) -> None:

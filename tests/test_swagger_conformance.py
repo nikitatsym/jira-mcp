@@ -80,7 +80,7 @@ _PLUMBING = frozenset({"get_client"})
 _WIRE_MARKER = re.compile(r"get_client\(|httpx2\.(?!Response\b|\w*Error\b)")
 
 # A helper that makes a request is read like an operation.
-_HELPERS = (tools._with_descriptions,)
+_HELPERS = (tools._with_descriptions, tools._newest_comments)
 OPERATIONS = {fn.__name__: fn for fn in (*(op.run for op in server.operations), *_HELPERS)}
 
 # Statically unknown payload: an object the caller hands over whole.
