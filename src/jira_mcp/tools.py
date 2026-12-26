@@ -12,9 +12,16 @@ from pydantic import Field
 
 from .client import JiraClient
 from .config import Settings
-from .inputs import AccountId, Moment, OnlyFor, PathId
+from .inputs import AccountId, FieldActions, Moment, OnlyFor, PathId
 from .outcome import explained
-from .prepare import adf_to_text, issue_fields, jira_time, require_brief, text_to_adf
+from .prepare import (
+    adf_to_text,
+    issue_fields,
+    jira_time,
+    require_brief,
+    text_to_adf,
+    transition_changes,
+)
 from .saved import check_fields, check_text, fields_of, refuse_if_restricted
 
 server = Server("jira", settings=Settings, client=JiraClient)
@@ -833,41 +840,37 @@ def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
 @server.op(jira_execute)
 def transition_issue(
     issue_key: PathId,
-    transition_id: str,
+    transition_id: Annotated[
+        str, Field(description="The id of one from jira_read.GetIssueTransitions, as a text.")
+    ],
     resolution: Annotated[
         str | None | Unset,
-        Field(description="Resolution name (e.g. 'Done', \"Won't Do\"). Sent as fields.resolution={'name': value}. SOME workflows reject this shape and require the update.resolution=[{'set': {'name': value}}] form — if you get a 'field resolution cannot be set' error, retry passing the same value via the update= param instead."),
+        Field(
+            description="Name such as Done; null clears it. If Jira answers that the field cannot "
+            'be set, pass it as update={"resolution": [{"set": {"name": "Done"}}]} instead.'
+        ),
     ] = UNSET,
     comment: Annotated[
-        str | None | Unset,
-        Field(description="Plain text (converted to ADF). Adds a comment in the same call."),
+        str | Unset, Field(description="Plain text, no markdown, to add as a comment.")
     ] = UNSET,
     fields: Annotated[
         dict[str, Any] | Unset,
-        Field(description="Additional field updates merged into body.fields during the transition. Wire-shape values."),
+        Field(
+            description="Other fields on the screen of the transition, by their id, with values as "
+            "Jira takes them."
+        ),
     ] = UNSET,
     update: Annotated[
-        dict[str, Any] | Unset,
-        Field(description="Additional update operations merged into body.update. Wire-shape values, e.g. {'resolution': [{'set': {'name': 'Done'}}]}."),
+        dict[str, FieldActions] | Unset,
+        Field(
+            description="Actions on fields, by the id of the field, for what the other params "
+            "cannot say. A field can be only in one of them."
+        ),
     ] = UNSET,
-):
-    """Transition an issue. Get available transitions via GetIssueTransitions."""
+) -> None:
+    """Move an issue to another status, by a transition that it offers now."""
     body: dict[str, Any] = {"transition": {"id": transition_id}}
-    body_fields: dict[str, Any] = {}
-    body_update: dict[str, Any] = {}
-    if resolution is not UNSET:
-        if resolution is None:
-            body_fields["resolution"] = None
-        else:
-            body_fields["resolution"] = {"name": resolution}
-    if fields is not UNSET and fields:
-        body_fields.update(fields)
-    if update is not UNSET and update:
-        body_update.update(update)
-    if comment is not UNSET and isinstance(comment, str):
-        body_update.setdefault("comment", []).append(
-            {"add": {"body": text_to_adf(comment)}}
-        )
+    body_fields, body_update = transition_changes(resolution, comment, fields, update)
     if body_fields:
         body["fields"] = body_fields
     if body_update:

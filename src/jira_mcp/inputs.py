@@ -1,7 +1,7 @@
 """Types of params that have rules of their own; what breaks one is refused before any request."""
 
 from datetime import datetime
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, with_config
 
@@ -48,6 +48,28 @@ def _one_target(visibility: Visibility) -> Visibility:
 
 
 OnlyFor = Annotated[Visibility, AfterValidator(_one_target)]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class FieldAction(TypedDict, total=False):
+    """One action, such as {"add": "urgent"} for a label, with a value as Jira takes it."""
+
+    add: Any
+    copy: Any
+    edit: Any
+    remove: Any
+    set: Any
+
+
+def _clear_actions(actions: list[FieldAction]) -> list[FieldAction]:
+    if any(len(action) != 1 for action in actions):
+        raise ValueError("each object has exactly one action; for more, add objects to the list")
+    if sum("set" in action for action in actions) > 1:
+        raise ValueError("set replaces the value, so there can be only one")
+    return actions
+
+
+FieldActions = Annotated[list[FieldAction], AfterValidator(_clear_actions)]
 
 
 def _of_this_century(moment: datetime) -> datetime:

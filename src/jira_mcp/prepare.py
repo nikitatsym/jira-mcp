@@ -54,6 +54,27 @@ def jira_time(moment: datetime) -> str:
     return f"{moment:%Y-%m-%dT%H:%M:%S}.{moment.microsecond // 1000:03}{moment:%z}"
 
 
+def transition_changes(
+    resolution: str | None | Unset,
+    comment: str | Unset,
+    fields: dict[str, Any] | Unset,
+    update: Mapping[str, Any] | Unset,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The fields to set and the actions on fields. One that is named twice would be lost or done twice."""
+    done = None if resolution is None else {"name": resolution}
+    short_fields = {} if resolution is UNSET else {"resolution": done}
+    short_update = {} if comment is UNSET else {"comment": [{"add": {"body": text_to_adf(comment)}}]}
+    fields = {} if fields is UNSET else fields
+    update = {} if update is UNSET else update
+    named = [*short_fields, *short_update, *fields, *update]
+    if twice := sorted({name for name in named if named.count(name) > 1}):
+        raise ToolError(
+            f"Nothing was sent: {', '.join(twice)} is passed more than once. Pass it in one place: "
+            "the param of its own, fields or update."
+        )
+    return short_fields | fields, short_update | dict(update)
+
+
 def _by_name(names: list[str]) -> list[dict[str, str]]:
     return [{"name": name} for name in names]
 
