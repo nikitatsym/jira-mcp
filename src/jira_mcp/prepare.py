@@ -17,7 +17,7 @@ def text_to_adf(text: str) -> dict[str, Any]:
 
 
 _ONE_TEXT = ("paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption")
-"""The nodes whose content is the pieces of one text; it may be empty."""
+"""The nodes whose content is the pieces of one text."""
 
 
 def plain_text(body: Any) -> str:
@@ -31,9 +31,9 @@ def plain_text(body: Any) -> str:
 
 def _text_of(node: dict[str, Any]) -> str:
     kind, content = node.get("type"), node.get("content")
-    if isinstance(content, list):
+    if content and isinstance(content, list):
         return ("" if kind in _ONE_TEXT else "\n").join(plain_text(child) for child in content)
-    if kind in _ONE_TEXT:
+    if not content and kind in ("doc", *_ONE_TEXT):
         return ""
     if kind == "hardBreak":
         return "\n"
@@ -41,7 +41,7 @@ def _text_of(node: dict[str, Any]) -> str:
     shown = attrs if isinstance(attrs, dict) else {}
     # A mention has its name in attrs.text, a card its link in attrs.url.
     found = (node.get("text"), shown.get("text"), shown.get("url"))
-    return next((text for text in found if isinstance(text, str)), f"[{kind}]")
+    return next((text for text in found if text and isinstance(text, str)), f"[{kind}]")
 
 
 def jira_time(moment: datetime) -> str:
