@@ -35,7 +35,7 @@ server = Server("jira", settings=Settings, client=JiraClient)
 get_client = server.get_client
 
 
-# ── What to do after a write whose outcome is not known ───────────────
+# What to do after a write whose outcome is not known
 
 
 def _read(operation: str, **params: str) -> str:
@@ -85,7 +85,7 @@ def _fields_csv(fields: dict[str, Any]) -> str:
     return ",".join(sorted(fields))
 
 
-# ── Groups ────────────────────────────────────────────────────────────
+# Groups
 
 _USAGE = """
 
@@ -136,7 +136,7 @@ jira_delete = server.group(
 )
 
 
-# ── Standalone ────────────────────────────────────────────────────────
+# Standalone
 
 
 @server.op(ROOT)
@@ -145,7 +145,7 @@ def jira_version() -> dict[str, Any]:
     return {"mcp": version("jira-mcp"), "service": get_client().check()}
 
 
-# ── Read operations ──────────────────────────────────────────────────
+# Read operations
 
 
 Limit = Annotated[
@@ -395,7 +395,7 @@ def download_attachment(attachment_id: AttachmentId) -> dict[str, Any]:
         return server.save_file(name, _whole_file(response, size))
 
 
-# ── Write operations ─────────────────────────────────────────────────
+# Write operations
 
 
 # The fields that a new issue and an update share.
@@ -733,7 +733,7 @@ def upload_attachment(issue_key: PathId, attachment: InputFile) -> list[Any]:
         return short.rows(uploaded, "attachments", lambda row: row | {"id": id_of(row)})
 
 
-# ── Execute operations (state changes on existing issues) ────────────
+# Execute operations (state changes on existing issues)
 
 
 @server.op(jira_execute)
@@ -830,7 +830,7 @@ def unassign_issue(issue_key: PathId) -> None:
             raise ToolError(f"{issue_key} is still assigned to {got!r}.")
 
 
-# ── Delete operations ────────────────────────────────────────────────
+# Delete operations
 
 
 @server.op(jira_delete)
