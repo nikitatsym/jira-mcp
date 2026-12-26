@@ -105,6 +105,23 @@ def test_a_wrong_call_is_explained_before_any_request(
     assert jira.requests == []
 
 
+@pytest.mark.parametrize(
+    ("params", "query"),
+    [
+        ({"delete_subtasks": True}, {"deleteSubtasks": "true"}),
+        ({"delete_subtasks": False}, {}),
+        ({}, {}),
+    ],
+)
+def test_subtasks_are_deleted_only_if_asked_for(
+    jira: Jira, agent: Agent, params: dict[str, bool], query: dict[str, str]
+) -> None:
+    jira.on("DELETE", ISSUE, httpx2.Response(204))
+    assert agent.call("jira_delete", "DeleteIssue", issue_key="X-1", **params) == {"status": "ok"}
+    [request] = jira.requests
+    assert dict(request.url.params) == query
+
+
 SECRET = "must-not-leak"
 
 

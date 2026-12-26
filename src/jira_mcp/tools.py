@@ -252,7 +252,7 @@ def get_issue_changelog(issue_key: PathId, limit: Limit = 20) -> dict[str, Any]:
 def list_issue_links(issue_key: PathId) -> list[dict[str, Any]]:
     """List the links of an issue to others, with the ids for DeleteIssueLink.
 
-    phrase says what this issue is to other_key, such as "blocks" or "is blocked by".
+    A row reads as: this issue, phrase, other_key. A phrase is such as "blocks" or "is blocked by".
     """
     issue = get_client().get(f"/rest/api/3/issue/{issue_key}", params={"fields": "issuelinks"})
     return [link for links in short.rows_of_issue(issue, "issuelinks", short.links) for link in links]
@@ -725,7 +725,10 @@ def add_worklog(
     ] = UNSET,
     visibility: Restriction = UNSET,
 ) -> dict[str, Any]:
-    """Log work on an issue. Pass exactly one of time_spent and time_spent_seconds."""
+    """Log work on an issue, which also reduces its remaining estimate by the time spent.
+
+    Pass exactly one of time_spent and time_spent_seconds.
+    """
     if (time_spent is UNSET) == (time_spent_seconds is UNSET):
         raise ToolError("Nothing was sent: pass exactly one of time_spent and time_spent_seconds.")
     # Jira needs the time, though its specification says so only in the description of the field.
@@ -878,7 +881,15 @@ def unassign_issue(issue_key: PathId) -> None:
 
 
 @server.op(jira_delete)
-def delete_issue(issue_key: PathId, delete_subtasks: bool = False):
+def delete_issue(
+    issue_key: PathId,
+    delete_subtasks: Annotated[
+        bool,
+        Field(
+            description="Delete its subtasks too. Without it Jira refuses to delete an issue that has any."
+        ),
+    ] = False,
+):
     """Delete an issue. Irreversible."""
     params = {}
     if delete_subtasks:
@@ -921,7 +932,7 @@ def remove_watcher(issue_key: PathId, account_id: AccountId):
 
 @server.op(jira_delete)
 def delete_worklog(issue_key: PathId, worklog_id: PathId):
-    """Delete a worklog entry."""
+    """Delete a worklog entry, which also changes the remaining estimate of the issue."""
     return get_client().delete(
         f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}",
         look=_read_page(issue_key, "worklog"),
