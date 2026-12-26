@@ -84,6 +84,11 @@ def transition_changes(
             "issue can read, or add a restricted one with jira_write.AddComment and its param "
             "visibility."
         )
+    if "description" in fields or "description" in update:
+        raise ToolError(
+            "Nothing was sent: change the description with jira_write.UpdateIssue, which checks its "
+            "<brief>. A transition would not."
+        )
     actions = update.get("worklog", [])
     _refuse_audience([fields.get("worklog"), *(value for a in actions for value in a.values())])
     named = [*short_fields, *fields, *update]

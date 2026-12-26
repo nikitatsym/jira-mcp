@@ -232,6 +232,16 @@ MISSPELLED = {"body": adf("done"), "visibility": {"type": "role", "identifer": "
         ({"update": {"comment": [{"add": MISSPELLED}]}}, "a restricted one with jira_write.AddComment"),
         ({"comment": "done", "fields": {"comment": MISSPELLED}}, "a restricted one with jira_write.AddComment"),
         *(
+            (params, "Nothing was sent: change the description with jira_write.UpdateIssue")
+            for params in (
+                {"fields": {"description": adf("no tag")}},
+                {"fields": {"description": adf("<brief>a</brief>")}},
+                {"fields": {"description": None}},
+                {"update": {"description": [{"set": adf("no tag")}]}},
+                {"comment": "done", "update": {"description": [{"edit": "x"}]}},
+            )
+        ),
+        *(
             (params, "Nothing was sent: a worklog in a transition cannot have visib")
             for params in (
                 {"update": {"worklog": [{"add": WORKLOG}, {"add": WORKLOG | {"visibility": ROLE}}]}},

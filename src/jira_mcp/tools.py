@@ -844,7 +844,7 @@ def transition_issue(
         dict[str, Any] | Unset,
         Field(
             description="Other fields on the screen of the transition, by their id, with values as "
-            "Jira takes them."
+            "Jira takes them. The description is changed by jira_write.UpdateIssue, not here."
         ),
     ] = UNSET,
     update: Annotated[
