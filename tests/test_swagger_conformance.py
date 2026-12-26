@@ -414,13 +414,6 @@ def _segments(path: str) -> list[str | None]:
     ]
 
 
-def _matches(ours: list[str | None], spec: list[str | None]) -> bool:
-    """A spec placeholder accepts anything; our placeholder needs one."""
-    if len(ours) != len(spec):
-        return False
-    return all(s is None or o == s for o, s in zip(ours, spec))
-
-
 def _media_kind(media_type: str) -> str | None:
     """Which of the client's body kwargs lands in this media type."""
     name = media_type.split(";")[0].strip().lower()
@@ -594,7 +587,7 @@ class _Spec:
         if path in self._templates:
             return [path]
         ours = _segments(path)
-        return [p for p, template in self._templates.items() if _matches(ours, template)]
+        return [p for p, template in self._templates.items() if ours == template]
 
     def candidates(self, path: str, method: str) -> list[str]:
         return [p for p in self._pool(path) if (p, method) in self.endpoints]
@@ -613,6 +606,11 @@ def spec() -> _Spec:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             docs.append(json.load(handle))
     return _Spec(docs)
+
+
+def test_a_misspelled_part_of_a_path_does_not_pass_for_an_id(spec: _Spec) -> None:
+    assert spec.candidates("/rest/api/3/issue/{issue_key}", "GET") == ["/rest/api/3/issue/{issueIdOrKey}"]
+    assert spec.candidates("/rest/api/3/issue/creatmeta", "GET") == []
 
 
 def _is_spec_gap(op: str, call: _WireCall) -> bool:
