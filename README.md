@@ -71,7 +71,7 @@ A call that fails (wrong parameters, an unreadable file, an error from Jira, no 
 
 ## Development
 
-Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (no network). Integration tests create, change and delete issues in the sandbox project, so they run only on request, and fail if the sandbox is not configured.
+Tested against a real Jira Cloud sandbox. Unit tests use `httpx.MockTransport` (no network). Integration tests create, change and delete issues in the sandbox project, so `pytest` leaves them out unless asked, and they fail if the sandbox is not configured. CI runs them weekly and on pushes and pull requests that touch the code.
 
 `tests/test_swagger_conformance.py` reads every registered op off its own AST and asserts method, path, query-param names and top-level body-field names against Atlassian's published OpenAPI documents, vendored gzipped under `tests/specs/`. It needs neither network nor credentials; its module docstring carries the refresh commands for the vendored copies.
 
@@ -84,4 +84,6 @@ npm run jira:bootstrap     # verify the sandbox: creates and deletes one issue
 npm run test:integration   # end-to-end against real Jira
 ```
 
-`tests/.env` (gitignored) or the environment, which wins, must contain `JIRA_URL`/`JIRA_EMAIL`/`JIRA_TOKEN`/`JIRA_TEST_PROJECT`. CI runs the integration job against the same secrets when set on the repo.
+The sandbox is `JIRA_URL`/`JIRA_EMAIL`/`JIRA_TOKEN`/`JIRA_TEST_PROJECT`: all four from the environment if it has `JIRA_TEST_PROJECT`, otherwise all four from `tests/.env` (gitignored). CI takes them from the secrets of the repo.
+
+The sandbox project needs the issue type Task with environment, labels, due date and priority on its screens, at least two priorities, a transition to another status without required fields, the link type Relates, and an account that may assign, comment, attach, link and delete.

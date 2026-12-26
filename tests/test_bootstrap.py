@@ -40,38 +40,64 @@ def sandbox(mock_jira, monkeypatch):
     return answers
 
 
-def test_process_env_wins_over_the_file_and_stays_untouched(monkeypatch, env_file):
-    for key in bootstrap.REQUIRED:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("JIRA_URL", "https://env.example")
+@pytest.fixture
+def working_jira(monkeypatch, env_file):
+    """An environment set up for a working Jira, and a file that describes the sandbox."""
+    monkeypatch.setenv("JIRA_URL", "https://work.example")
+    monkeypatch.setenv("JIRA_EMAIL", "work@example.com")
+    monkeypatch.setenv("JIRA_TOKEN", "work")
+    monkeypatch.delenv("JIRA_TEST_PROJECT", raising=False)
     env_file.write_text(
         "# JIRA_EMAIL=commented@example.com\n"
         "\n"
-        "JIRA_URL=https://file.example\n"
-        "JIRA_EMAIL = file@example.com\n"
+        "JIRA_URL=https://sandbox.example\n"
+        "JIRA_EMAIL = sandbox@example.com\n"
         "JIRA_TOKEN=a=b==\n"
         "JIRA_TEST_PROJECT=SBX\n"
     )
 
+
+def test_file_is_not_mixed_with_the_account_of_a_working_jira(working_jira):
     assert bootstrap.sandbox_env() == {
-        "JIRA_URL": "https://env.example",
-        "JIRA_EMAIL": "file@example.com",
+        "JIRA_URL": "https://sandbox.example",
+        "JIRA_EMAIL": "sandbox@example.com",
         "JIRA_TOKEN": "a=b==",
         "JIRA_TEST_PROJECT": "SBX",
     }
-    assert "JIRA_TOKEN" not in os.environ
+    assert os.environ["JIRA_URL"] == "https://work.example"
+
+
+def test_environment_that_names_a_test_project_is_taken_whole(working_jira, monkeypatch):
+    monkeypatch.setenv("JIRA_TEST_PROJECT", "CI")
+    assert bootstrap.sandbox_env()["JIRA_URL"] == "https://work.example"
+
+    monkeypatch.delenv("JIRA_TOKEN")
+    with pytest.raises(RuntimeError, match="missing JIRA_TOKEN in the environment"):
+        bootstrap.sandbox_env()
 
 
 def test_missing_variables_are_named_before_any_request(mock_jira, monkeypatch, capsys):
-    monkeypatch.delenv("JIRA_TEST_PROJECT", raising=False)
+    monkeypatch.setenv("JIRA_TEST_PROJECT", "")
     monkeypatch.setenv("JIRA_EMAIL", "")
 
     with pytest.raises(SystemExit) as exc:
         bootstrap.main()
 
     assert exc.value.code == 1
-    assert "missing JIRA_EMAIL, JIRA_TEST_PROJECT:" in capsys.readouterr().err
+    assert "missing JIRA_EMAIL, JIRA_TEST_PROJECT in" in capsys.readouterr().err
     assert mock_jira.requests == []
+
+
+@pytest.mark.parametrize("types", [[], [{"name": "Story"}]])
+def test_project_without_tasks_is_refused_before_the_probe(sandbox, mock_jira, capsys, types):
+    sandbox[PROJECT] = httpx.Response(200, json={"key": "SBX", "name": "S", "issueTypes": types})
+
+    with pytest.raises(SystemExit) as exc:
+        bootstrap.main()
+
+    assert exc.value.code == 3
+    assert "no issue type Task" in capsys.readouterr().err
+    assert {r.method for r in mock_jira.requests} == {"GET"}
 
 
 def test_probe_is_created_and_deleted(sandbox, mock_jira, capsys):

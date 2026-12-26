@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Verify Jira sandbox access for integration tests.
 
-Takes the sandbox from the process env, then from tests/.env, confirms auth,
-checks that the configured test project exists and allows create+delete of a
-draft issue. Does NOT create the project - Jira Cloud project creation needs
-admin rights and a tenant-specific templateKey, see README.
+Confirms auth, checks that the configured test project exists, has the issue
+type Task and allows create+delete of a draft issue. Does NOT create the
+project - Jira Cloud project creation needs admin rights and a tenant-specific
+templateKey. What else the tests need from it: README, Development.
 """
 
 from __future__ import annotations
@@ -21,18 +21,28 @@ REQUIRED = ("JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_TEST_PROJECT")
 
 
 def sandbox_env() -> dict[str, str]:
-    """The REQUIRED variables; the process env wins over tests/.env."""
+    """The REQUIRED variables: from the process env if it names a test project, else from tests/.env.
+
+    Never from both: that could pair the account of a working Jira with the test project.
+    """
+    if "JIRA_TEST_PROJECT" in os.environ:
+        source, values = "the environment", dict(os.environ)
+    else:
+        source, values = str(ENV_FILE), _read_env_file()
+    missing = [key for key in REQUIRED if not values.get(key)]
+    if missing:
+        raise RuntimeError(f"missing {', '.join(missing)} in {source}")
+    return {key: values[key] for key in REQUIRED}
+
+
+def _read_env_file() -> dict[str, str]:
     values: dict[str, str] = {}
     if ENV_FILE.exists():
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
             key, assigned, value = line.partition("=")
             if assigned and not key.lstrip().startswith("#"):
                 values[key.strip()] = value.strip()
-    values |= os.environ
-    missing = [key for key in REQUIRED if not values.get(key)]
-    if missing:
-        raise RuntimeError(f"missing {', '.join(missing)}: edit {ENV_FILE} or export them")
-    return {key: values[key] for key in REQUIRED}
+    return values
 
 
 def main() -> None:
@@ -53,7 +63,7 @@ def main() -> None:
     except APIError as exc:
         print(f"ERROR: auth check failed: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    print("auth ok")
+    print(f"auth ok: {env['JIRA_URL']}")
 
     try:
         project = client.get(f"/rest/api/3/project/{project_key}")
@@ -65,11 +75,14 @@ def main() -> None:
         )
         raise SystemExit(3) from exc
     issue_types = [t["name"] for t in project.get("issueTypes", [])]
+    if "Task" not in issue_types:
+        print(f"ERROR: project '{project_key}' has no issue type Task", file=sys.stderr)
+        raise SystemExit(3)
     print(f"project ok: {project['key']} - {project['name']} (types: {issue_types})")
 
     fields = {
         "project": {"key": project_key},
-        "issuetype": {"name": "Task" if "Task" in issue_types else issue_types[0]},
+        "issuetype": {"name": "Task"},
         "summary": "bootstrap probe (auto-deleted)",
     }
     try:
@@ -86,7 +99,7 @@ def main() -> None:
         raise SystemExit(4) from exc
     print(f"deleted {probe}")
 
-    print("\nready for integration tests:")
+    print("\nthe project takes issues; to run the integration tests:")
     print("  npm run test:integration   # or: uv run pytest tests/ -m integration")
 
 
