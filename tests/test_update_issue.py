@@ -46,7 +46,7 @@ def test_only_what_is_passed_changes_and_null_clears(
         ({"description": None, "environment": None}, ["description", "environment"], []),
         ({"fix_versions": ["1"], "affects_versions": [], "components": ["a"]},
          ["components", "fix_versions", "affects_versions"], []),
-        ({"assignee": "a-1", "reporter": "a-2", "priority": None}, ["priority", "assignee", "reporter"], []),
+        ({"assignee": "a-1", "reporter": "a-2", "priority": "Low"}, ["priority", "assignee", "reporter"], []),
         # Jira picks the user.
         ({"assignee": "-1", "reporter": None}, [], ["assignee", "reporter"]),
         ({"due_date": None, "custom_fields": {"customfield_1": 1, "issuetype": {"id": "3"}}},
@@ -82,6 +82,12 @@ def test_custom_fields_do_not_get_around_a_param(
 ) -> None:
     text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", custom_fields=custom_fields)
     assert why in text
+    assert jira.requests == []
+
+
+def test_null_does_not_clear_a_priority(jira: Jira, agent: Agent) -> None:
+    text = agent.refusal("jira_write", "UpdateIssue", issue_key="X-1", priority=None)
+    assert "  - priority - Input should be a valid string" in text
     assert jira.requests == []
 
 

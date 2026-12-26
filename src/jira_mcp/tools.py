@@ -396,8 +396,11 @@ def download_attachment(attachment_id: AttachmentId) -> dict[str, Any]:
 
 
 Priority = Annotated[
-    str | None | Unset,
-    Field(description="Name such as High. null clears it, where the project allows."),
+    str | Unset,
+    Field(
+        description="Name such as High, in the same case as in jira_read.ListPriorities. It cannot "
+        "be cleared."
+    ),
 ]
 Assignee = Annotated[
     str | None | Unset,
@@ -408,7 +411,10 @@ Assignee = Annotated[
 ]
 Reporter = Annotated[
     str | None | Unset,
-    Field(description="accountId, as for assignee. null asks for the default of the project."),
+    Field(
+        description="accountId, as for assignee. null for none, which Jira refuses where the "
+        "project needs a reporter."
+    ),
 ]
 DueDate = Annotated[
     str | None | Unset, Field(description="YYYY-MM-DD. null clears it. In Jira it is duedate.")
@@ -419,7 +425,10 @@ Environment = Annotated[
 Labels = Annotated[list[str] | Unset, Field(description="All labels; [] for none.")]
 Components = Annotated[
     list[str] | Unset,
-    Field(description="Names of all components, see jira_read.ListComponents; [] for none."),
+    Field(
+        description="Names of all components, see jira_read.ListComponents; [] for none. Jira may "
+        "create one that does not exist instead of refusing it."
+    ),
 ]
 FixVersions = Annotated[
     list[str] | Unset,
@@ -689,7 +698,8 @@ def add_watcher(issue_key: PathId, account_id: AccountId):
 @server.op(jira_write)
 def create_issue_link(
     type: Annotated[
-        str, Field(description="Name of a link type, such as Blocks, Duplicate or Relates.")
+        str,
+        Field(description="Name of a link type in its own case, such as Blocks, Duplicate, Relates."),
     ],
     inward_issue: Annotated[
         str, Field(description="Key of the issue that blocks or duplicates the other.")
@@ -944,7 +954,7 @@ def remove_watcher(issue_key: PathId, account_id: AccountId):
 
 @server.op(jira_delete)
 def delete_worklog(issue_key: PathId, worklog_id: PathId):
-    """Delete a worklog entry, which also changes the remaining estimate of the issue."""
+    """Delete a worklog entry, which also adds its time to the remaining estimate of the issue."""
     return get_client().delete(
         f"/rest/api/3/issue/{issue_key}/worklog/{worklog_id}",
         look=_read_page(issue_key, "worklog"),

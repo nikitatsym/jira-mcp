@@ -35,7 +35,6 @@ FIELDS: list[tuple[dict[str, Any], dict[str, Any]]] = [
     ({"environment": "prod"}, {"environment": adf("prod")}),
     ({"environment": None}, {"environment": None}),
     ({"priority": "High"}, {"priority": {"name": "High"}}),
-    ({"priority": None}, {"priority": None}),
     ({"assignee": "a-1"}, {"assignee": {"accountId": "a-1"}}),
     ({"assignee": None}, {"assignee": None}),
     ({"reporter": "a-1"}, {"reporter": {"accountId": "a-1"}}),
@@ -97,7 +96,8 @@ def test_custom_fields_do_not_replace_a_param(
 
 
 @pytest.mark.parametrize(
-    "param", ["summary", "description", "parent_key", "labels", "components", "custom_fields"]
+    "param",
+    ["summary", "description", "parent_key", "priority", "labels", "components", "custom_fields"],
 )
 def test_null_is_refused_where_it_means_nothing(jira: Jira, agent: Agent, param: str) -> None:
     text = agent.refusal("jira_write", "CreateIssue", **{**NEW, param: None})
