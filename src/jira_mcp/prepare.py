@@ -59,12 +59,12 @@ def _check_worklogs(values: list[Any]) -> None:
             "param visibility."
         )
     seconds = [row["timeSpentSeconds"] for row in rows if "timeSpentSeconds" in row]
-    # Jira takes 90.5 and "90" too, and saves 60.
-    if partial := [value for value in seconds if not isinstance(value, int) or value % 60]:
+    # From AddWorklog Jira would take 90.5 and "90" too, and save 60.
+    if wrong := [value for value in seconds if type(value) is not int or value <= 0 or value % 60]:
         raise ToolError(
-            f"Nothing was sent: timeSpentSeconds of a worklog cannot be {', '.join(map(repr, partial))}. "
-            "Jira drops what is less than a minute, so pass whole minutes as a number, such as 5400, "
-            "or timeSpent, such as 1h 30m."
+            f"Nothing was sent: timeSpentSeconds of a worklog cannot be {', '.join(map(repr, wrong))}. "
+            "Pass whole minutes, a number above 0 that is a multiple of 60, such as 5400: Jira drops "
+            "what is less than a minute. Or pass timeSpent, such as 1h 30m."
         )
 
 

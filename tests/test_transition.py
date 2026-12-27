@@ -254,8 +254,11 @@ MISSPELLED = {"body": adf("done"), "visibility": {"type": "role", "identifer": "
             )
         ),
         *(
-            (params, f"timeSpentSeconds of a worklog cannot be {seconds!r}. Jira drops what is less than a minute")
+            (params, f"timeSpentSeconds of a worklog cannot be {seconds!r}. Pass whole minutes, a number above 0")
             for seconds, params in (
+                (False, {"update": {"worklog": [{"add": MINUTES | {"timeSpentSeconds": False}}]}}),
+                (0, {"update": {"worklog": [{"add": MINUTES | {"timeSpentSeconds": 0}}]}}),
+                (-60, {"update": {"worklog": [{"add": MINUTES | {"timeSpentSeconds": -60}}]}}),
                 (90, {"update": {"worklog": [{"add": MINUTES}, {"add": MINUTES | {"timeSpentSeconds": 90}}]}}),
                 ("90", {"update": {"worklog": [{"set": [MINUTES | {"timeSpentSeconds": "90"}]}]}}),
                 (90.5, {"fields": {"worklog": MINUTES | {"timeSpentSeconds": 90.5}}}),
