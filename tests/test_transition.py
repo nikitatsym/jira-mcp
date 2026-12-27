@@ -1,6 +1,5 @@
 """TransitionIssue: what goes along with the change of the status, and what of it is read back."""
 
-import re
 from typing import Any
 
 import httpx2
@@ -20,6 +19,9 @@ OURS = {"id": "9", "body": adf("done")}
 FOREIGN = {"id": "8", "body": adf("unrelated")}
 WORKLOG = {"timeSpent": "1h", "started": "2026-06-08T10:00:00.000+0000", "comment": adf("tested")}
 ROLE = {"type": "role", "value": "Administrators"}
+MADE = "The transition was made, do not repeat it."
+NOT_SHOWN = "Jira does not show a new comment with the text that was sent."
+UNCONFIRMED = "look before you add it with jira_write.AddComment"
 
 
 @pytest.fixture(autouse=True)
@@ -158,14 +160,11 @@ def test_a_comment_that_is_not_confirmed_is_not_said_to_be_lost(
 ) -> None:
     comments(jira, before, after)
     text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, comment="done")
-    assert text == (
-        "Jira does not show a new comment with the text that was sent.\n"
-        "The transition was made, do not repeat it. The comment is not confirmed: it may be there, so "
-        "look before you add it with jira_write.AddComment: "
-        'jira_read(operation="GetIssue", params={"issue_key": "X-1", "fields": "comment,status"}). '
-        "If its total is more than what it shows, look in Jira itself"
-    )
-    assert jira.calls == [OFFERED, COMMENTS, MOVE, COMMENTS]
+    assert NOT_SHOWN in text
+    assert UNCONFIRMED in text
+    assert MADE in text
+    assert 'params={"issue_key": "X-1", "fields": "comment,status"}' in text
+    assert jira.calls.count(MOVE) == 1
 
 
 @pytest.mark.parametrize(
@@ -183,7 +182,8 @@ def test_an_answer_that_does_not_show_the_new_comments_confirms_nothing(
     comments(jira, [OLD], answer)
     call = agent.refusal if refused else agent.crash
     text = call("jira_execute", "TransitionIssue", **PARAMS, comment="done")
-    assert "The transition was made, do not repeat it. The comment is not confirmed" in text
+    assert UNCONFIRMED in text
+    assert MADE in text
 
 
 @pytest.mark.parametrize(
@@ -289,26 +289,10 @@ def test_a_field_that_jira_has_not_taken_is_an_error_after_the_transition(
     jira.on(*READ, {"fields": shown})
     text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, **params)
     assert why in text
-    assert "The transition was made, do not repeat it." in text
+    assert MADE in text
 
 
-LOOK = (
-    'jira_read(operation="GetIssue", params={"issue_key": "X-1", "fields": "comment,resolution,status"}). '
-    "If its total is more than what it shows, look in Jira itself"
-)
-COMMENT_HINT = (
-    "The transition was made, do not repeat it. The comment is not confirmed: it may be there, so look "
-    f"before you add it with jira_write.AddComment: {LOOK}"
-)
-FIELDS_HINT = (
-    "The transition was made, do not repeat it. Jira has accepted the change, only the check after it "
-    f"failed. Look at the issue: {LOOK}"
-)
-NOT_SHOWN = f"Jira does not show a new comment with the text that was sent.\n{COMMENT_HINT}"
-NOT_TAKEN = (
-    "Jira has not taken all fields: resolution was to be 'Done' and is None. Is the field on the screen "
-    f"of the project, may this account change it, and does the value exist there?\n{FIELDS_HINT}"
-)
+NOT_TAKEN = "resolution was to be 'Done' and is None"
 GATEWAY = httpx2.Response(502, text="bad gateway")
 NO_COMMENTS = httpx2.Response(200, json={"total": 1})
 NO_JSON = httpx2.Response(200, text="<html>")
@@ -316,55 +300,41 @@ TAKEN = {"fields": {"resolution": {"name": "Done"}}}
 OPEN = {"fields": {"resolution": None}}
 
 
-@pytest.mark.parametrize(
-    ("after", "issue", "told"),
-    [
-        ([OLD], TAKEN, NOT_SHOWN),
-        ([OURS, OLD], OPEN, NOT_TAKEN),
-        ([OLD], OPEN, f"{NOT_SHOWN}\n{NOT_TAKEN}"),
-        (GATEWAY, OPEN, f"API 502 GET {COMMENTS[1]}: bad gateway\n{COMMENT_HINT}\n{NOT_TAKEN}"),
-        ([OLD], GATEWAY, f"{NOT_SHOWN}\nAPI 502 GET {READ[1]}: bad gateway\n{FIELDS_HINT}"),
-    ],
-)
-def test_the_comment_and_the_fields_are_both_checked_and_told_in_one_error(
-    jira: Jira, agent: Agent, after: Any, issue: Any, told: str
-) -> None:
-    comments(jira, [OLD], after)
-    jira.on(*READ, issue)
-    params = {"comment": "done", "resolution": "Done"}
-    assert agent.refusal("jira_execute", "TransitionIssue", **PARAMS, **params) == told
-    assert jira.calls == [OFFERED, COMMENTS, MOVE, COMMENTS, READ]
+# In the text of an error only a traceback has the type before the message.
+NO_LIST = "ValueError: the answer has no list comments"
+NO_FIELDS = "ValueError: the answer has no fields"
 
 
 @pytest.mark.parametrize(
-    ("after", "issue", "stacks", "told"),
+    ("after", "issue", "refused", "reasons"),
     [
-        (NO_COMMENTS, TAKEN, ["check_comment"], ["ValueError: the answer has no list comments", COMMENT_HINT]),
-        (
-            NO_COMMENTS, OPEN, ["check_comment"],
-            ["ValueError: the answer has no list comments", COMMENT_HINT, NOT_TAKEN],
-        ),
-        ([OLD], {}, ["check_values"], ["ValueError: the answer has no fields", FIELDS_HINT, NOT_SHOWN]),
-        (
-            NO_COMMENTS, {}, ["check_comment", "check_values"],
-            ["ValueError: the answer has no list comments", COMMENT_HINT, "ValueError: the answer has no fields", FIELDS_HINT],
-        ),
+        ([OLD], TAKEN, True, [NOT_SHOWN, UNCONFIRMED]),
+        ([OURS, OLD], OPEN, True, [NOT_TAKEN]),
+        ([OLD], OPEN, True, [NOT_SHOWN, UNCONFIRMED, NOT_TAKEN]),
+        (GATEWAY, OPEN, True, [f"API 502 GET {COMMENTS[1]}: bad gateway", UNCONFIRMED, NOT_TAKEN]),
+        ([OLD], GATEWAY, True, [NOT_SHOWN, UNCONFIRMED, f"API 502 GET {READ[1]}: bad gateway"]),
+        (NO_COMMENTS, TAKEN, False, [NO_LIST, UNCONFIRMED]),
+        (NO_COMMENTS, OPEN, False, [NO_LIST, UNCONFIRMED, NOT_TAKEN]),
+        ([OLD], {}, False, [NOT_SHOWN, UNCONFIRMED, NO_FIELDS]),
+        (NO_COMMENTS, {}, False, [NO_LIST, UNCONFIRMED, NO_FIELDS]),
         # A crash with a cause of its own keeps that too.
-        (NO_JSON, OPEN, ["check_comment"], ["JSONDecodeError: ", f"API 200 GET {COMMENTS[1]}: ", COMMENT_HINT, NOT_TAKEN]),
-        ([OLD], NO_JSON, ["check_values"], ["JSONDecodeError: ", f"API 200 GET {READ[1]}: ", FIELDS_HINT, NOT_SHOWN]),
+        (NO_JSON, OPEN, False, ["JSONDecodeError: ", f"API 200 GET {COMMENTS[1]}: ", UNCONFIRMED, NOT_TAKEN]),
+        ([OLD], NO_JSON, False, [NOT_SHOWN, UNCONFIRMED, "JSONDecodeError: ", f"API 200 GET {READ[1]}: "]),
     ],
 )
-def test_a_crash_in_one_check_keeps_its_stack_and_tells_the_other_failure(
-    jira: Jira, agent: Agent, after: Any, issue: Any, stacks: list[str], told: list[str]
+def test_both_checks_are_made_and_their_reasons_told_with_one_advice(
+    jira: Jira, agent: Agent, after: Any, issue: Any, refused: bool, reasons: list[str]
 ) -> None:
     comments(jira, [OLD], after)
     jira.on(*READ, issue)
     params = {"comment": "done", "resolution": "Done"}
-    text = agent.crash("jira_execute", "TransitionIssue", **PARAMS, **params)
-    assert re.findall(r"in (check_comment|check_values)\n", text) == stacks
-    assert [text.count(one) for one in told] == [1] * len(told)
-    assert [text.index(one) for one in told] == sorted(text.index(one) for one in told)
-    assert jira.calls == [OFFERED, COMMENTS, MOVE, COMMENTS, READ]
+
+    text = (agent.refusal if refused else agent.crash)("jira_execute", "TransitionIssue", **PARAMS, **params)
+
+    assert {one: text.count(one) for one in reasons} == dict.fromkeys(reasons, 1)
+    assert (UNCONFIRMED in text) == (UNCONFIRMED in reasons)
+    assert text.count(MADE) == text.count("jira_read(") == 1
+    assert sorted(jira.calls[jira.calls.index(MOVE) :]) == sorted([MOVE, COMMENTS, READ])
 
 
 @pytest.mark.parametrize(

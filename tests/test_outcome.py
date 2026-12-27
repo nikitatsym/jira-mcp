@@ -129,14 +129,17 @@ def test_what_was_certainly_not_done_is_not_said_to_be_unknown(
     assert text.endswith(told)
 
 
-READ_BACK = {
-    "AssignIssue": 'params={"issue_key": "X-1", "fields": "assignee"}',
-    "UnassignIssue": 'params={"issue_key": "X-1", "fields": "assignee"}',
-    "TransitionIssue": 'params={"issue_key": "X-1", "fields": "resolution,status"}',
-}
+ACCEPTED = "Jira has accepted the change, only the check after it failed."
 
 
-@pytest.mark.parametrize("name", READ_BACK)
+@pytest.mark.parametrize(
+    ("name", "state", "fields"),
+    [
+        ("AssignIssue", ACCEPTED, "assignee"),
+        ("UnassignIssue", ACCEPTED, "assignee"),
+        ("TransitionIssue", "The transition was made, do not repeat it.", "resolution,status"),
+    ],
+)
 @pytest.mark.parametrize(
     ("answer", "refused", "reason"),
     [
@@ -148,7 +151,7 @@ READ_BACK = {
     ids=["403", "502", "lost", "broken-json"],
 )
 def test_a_change_is_not_put_in_doubt_by_the_check_after_it(
-    jira: Jira, agent: Agent, name: str, answer: Answer, refused: bool, reason: str
+    jira: Jira, agent: Agent, name: str, state: str, fields: str, answer: Answer, refused: bool, reason: str
 ) -> None:
     method, path, params = CHANGES[name]
     if name == "TransitionIssue":
@@ -159,7 +162,7 @@ def test_a_change_is_not_put_in_doubt_by_the_check_after_it(
     text = (agent.refusal if refused else agent.crash)("jira_execute", name, **params)
 
     assert reason in text
-    assert "Jira has accepted the change, only the check after it failed." in text
-    assert READ_BACK[name] in text
+    assert state in text
+    assert f'params={{"issue_key": "X-1", "fields": "{fields}"}}' in text
     assert MAYBE not in text
     assert jira.calls == [(method, path), ("GET", ISSUE)]

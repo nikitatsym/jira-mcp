@@ -900,23 +900,22 @@ def transition_issue(
         if comment is UNSET:
             return
         with explained(
-            lambda _: "The transition was made, do not repeat it. The comment is not confirmed: it "
-            f"may be there, so look before you add it with jira_write.AddComment: {look}"
+            lambda _: "The comment is not confirmed, but may be there: look before you add it with "
+            "jira_write.AddComment."
         ):
             check_comment_added(comment, known, _newest_comments(issue_key))
 
     def check_values() -> None:
-        if not (asked := body_fields | values_set(body_update)):
-            return
-        with explained(
-            lambda _: f"The transition was made, do not repeat it. {_ACCEPTED}{look}"
-        ):
+        if asked := body_fields | values_set(body_update):
             received = get_client().get(
                 f"/rest/api/3/issue/{issue_key}", params={"fields": _fields_csv(asked)}
             )
             check_fields(asked, received)
 
-    check_both(check_comment, check_values)
+    with explained(
+        lambda _: f"The transition was made, do not repeat it. Look at the issue: {look}"
+    ):
+        check_both(check_comment, check_values)
 
 
 @server.op(jira_execute)

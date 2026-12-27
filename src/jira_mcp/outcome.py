@@ -41,10 +41,9 @@ def check_both(first: Callable[[], None], second: Callable[[], None]) -> None:
         except _FAILURES as other:
             # The text or the note tells the other one, so no traceback has to repeat it.
             exc.__suppress_context__ = other.__suppress_context__ = True
-            if is_refusal(exc) and is_refusal(other):
-                raise ToolError(f"{error_text(exc)}\n{error_text(other)}") from other
-            crash, rest = (other, exc) if is_refusal(exc) else (exc, other)
-            crash.add_note(error_text(rest))
-            raise crash
+            only_other_crashed = is_refusal(exc) and not is_refusal(other)
+            error, rest = (other, exc) if only_other_crashed else (exc, other)
+            with explained(lambda _: error_text(rest)):
+                raise error
         raise
     second()
