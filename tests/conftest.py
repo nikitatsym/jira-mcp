@@ -1,5 +1,3 @@
-"""A synthetic Jira, and an agent that calls the server through MCP."""
-
 import json
 import os
 from collections.abc import Callable, Iterator
@@ -22,7 +20,6 @@ from jira_mcp import JiraClient, Settings
 from jira_mcp.tools import server
 
 STARTED_WITH = dict(os.environ)
-"""Where the integration tests may find the sandbox."""
 
 # These may name a working Jira, and the place where a live server reports its crashes.
 _NOT_FOR_TESTS = {*Settings.model_fields, "jira_test_project", "sentry_dsn", "glitchtip_dsn"}
@@ -47,8 +44,6 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 class Jira:
-    """Answers what a test tells it to, and keeps the requests."""
-
     def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
         self._answers: dict[tuple[str, str], Answer] = {}
@@ -82,19 +77,15 @@ class Jira:
         return [(request.method, request.url.path) for request in self.requests]
 
     def sent(self, method: str) -> list[Any]:
-        """The JSON of the requests with this method."""
         return [json.loads(r.content) for r in self.requests if r.method == method]
 
 
 class Agent:
-    """Calls operations through an MCP session, as an agent does."""
-
     def __init__(self, portal: BlockingPortal, session: Session) -> None:
         self._portal = portal
         self._client = session.client
 
     def tool(self, name: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
-        """The answer as it is, a failed one too."""
         return self._portal.call(self._client.call_tool, name, arguments or {})
 
     def tools(self) -> dict[str, Any]:
@@ -106,17 +97,14 @@ class Agent:
         return text_of(result)
 
     def call(self, group: str, operation: str, /, **params: Any) -> Any:
-        """The parsed answer of an operation that succeeds."""
         return json.loads(self.text(group, operation, params))
 
     def refusal(self, group: str, operation: str, /, **params: Any) -> str:
-        """The message of an operation that is refused."""
         text = self._failure(group, operation, params)
         assert not text.startswith("Traceback "), text
         return text
 
     def crash(self, group: str, operation: str, /, **params: Any) -> str:
-        """The traceback of an operation that breaks."""
         text = self._failure(group, operation, params)
         assert text.startswith("Traceback "), text
         return text
@@ -150,7 +138,6 @@ def jira() -> Jira:
 
 @pytest.fixture
 def agent(jira: Jira) -> Iterator[Agent]:
-    """An agent of the synthetic Jira."""
     with agent_of(jira.client()) as calls:
         yield calls
 
@@ -167,5 +154,4 @@ def answered_files(tmp_path: Path) -> Iterator[Path]:
 
 
 def lost(error: type[httpx2.TransportError], text: str) -> Callable[[httpx2.Request], Exception]:
-    """An answer that does not come."""
     return lambda request: error(text, request=request)

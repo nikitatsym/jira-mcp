@@ -1,5 +1,3 @@
-"""UpdateIssue: one PUT whose answer has the issue, and what an agent learns of it."""
-
 from typing import Any
 
 import httpx2
@@ -12,8 +10,6 @@ ISSUE = "/rest/api/3/issue/X-1"
 
 @pytest.fixture(autouse=True)
 def saves(jira: Jira) -> None:
-    """Jira saves what was sent."""
-
     def saved(_: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"key": "X-1", "fields": jira.sent("PUT")[-1]["fields"]})
 

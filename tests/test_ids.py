@@ -1,5 +1,3 @@
-"""An id cannot turn the request of an operation into another one, nor stand for another user."""
-
 import re
 from typing import Any
 

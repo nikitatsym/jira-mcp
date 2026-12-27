@@ -1,5 +1,3 @@
-"""CreateIssue: the fields on the wire, and what an agent learns if the check after it fails."""
-
 import json
 from typing import Any
 
@@ -20,8 +18,6 @@ def adf(text: str) -> dict[str, Any]:
 
 @pytest.fixture(autouse=True)
 def saves(jira: Jira) -> None:
-    """Jira saves each issue as it was sent."""
-
     def saved(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"key": "X-6", "fields": jira.sent("POST")[-1]["fields"]})
 

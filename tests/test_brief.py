@@ -1,5 +1,3 @@
-"""The <brief> that a description has to have; what lists show of it is in test_reads.py."""
-
 import os
 import subprocess
 import sys

@@ -49,7 +49,6 @@ _SPEC_FILES = (
     Path(__file__).parent / "specs" / "jira-software-v3.json.gz",
 )
 
-# JiraClient method -> HTTP method.
 _CLIENT_VERBS = {
     "get": "GET",
     "get_list": "GET",
@@ -62,7 +61,6 @@ _CLIENT_VERBS = {
     "put_object": "PUT",
     "delete": "DELETE",
 }
-# Client kwarg carrying a named body -> the media kind it lands in.
 _BODY_KWARGS = {"json": "json", "files": "form"}
 _NO_PAYLOAD_KWARGS = frozenset({"look"})
 
@@ -87,8 +85,6 @@ def _hits_wire(target: Callable[..., Any]) -> bool:
 
 @dataclass(frozen=True)
 class _WireCall:
-    """One outbound HTTP call, as read off the source of an op."""
-
     method: str
     path: str
     query: frozenset[str]
@@ -185,7 +181,6 @@ class _OpExtractor:
             self._block(f"client {node.id!r} is passed around, not called here")
 
     def _check_helper(self, name: str) -> None:
-        """Block ops whose helpers hit the wire where this test cannot see."""
         if name in _PLUMBING:
             return
         target = getattr(tools, name, None)
@@ -364,7 +359,6 @@ def _segments(path: str) -> list[str | None]:
 
 
 def _media_kind(media_type: str) -> str | None:
-    """Which of the client's body kwargs lands in this media type."""
     name = media_type.split(";")[0].strip().lower()
     if name == "application/json" or name.endswith("+json"):
         return "json"
@@ -374,8 +368,6 @@ def _media_kind(media_type: str) -> str | None:
 
 
 class _Spec:
-    """Query/body name sets per (path template, method), matched structurally."""
-
     def __init__(self, docs: list[dict[str, Any]]) -> None:
         self.endpoints: dict[tuple[str, str], frozenset[str]] = {}
         # Per media kind, without an entry for one that is not taken; None is a body without names.

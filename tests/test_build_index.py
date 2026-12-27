@@ -1,5 +1,3 @@
-"""The package index that is published: complete, or none at all."""
-
 import os
 import re
 import subprocess

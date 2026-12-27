@@ -1,5 +1,3 @@
-"""JiraClient: what it sends besides the request, and what it makes of each kind of answer."""
-
 import base64
 import json
 import logging

@@ -1,5 +1,3 @@
-"""Comments and worklogs: the text on the wire, and who may read it."""
-
 from typing import Any
 
 import httpx2

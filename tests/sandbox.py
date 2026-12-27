@@ -1,5 +1,3 @@
-"""What the integration tests need and the unit tests can check without a sandbox."""
-
 from typing import Any
 
 from jira_mcp import JiraClient

@@ -1,5 +1,3 @@
-"""What an agent learns if a change fails: whether it may have been made, and how to look."""
-
 import json
 import re
 from pathlib import Path

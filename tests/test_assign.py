@@ -1,5 +1,3 @@
-"""AssignIssue and UnassignIssue: Jira answers the change with nothing, so it is read back."""
-
 from typing import Any
 
 import httpx2

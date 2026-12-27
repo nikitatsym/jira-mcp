@@ -1,5 +1,3 @@
-"""The integration tests leave nothing in the sandbox, whatever fails in them."""
-
 import httpx2
 import pytest
 from conftest import EMAIL, TOKEN, URL, Jira, agent_of, lost

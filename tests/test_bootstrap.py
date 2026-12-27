@@ -1,5 +1,3 @@
-"""scripts/bootstrap.py without a network: where the sandbox comes from, and every way to fail."""
-
 import os
 from pathlib import Path
 
@@ -24,7 +22,6 @@ def env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 @pytest.fixture
 def sandbox(jira: Jira, monkeypatch: pytest.MonkeyPatch) -> Jira:
-    """A Jira that allows everything, except what a test tells it."""
     monkeypatch.setenv("JIRA_TEST_PROJECT", "SBX")
     monkeypatch.setenv("JIRA_URL", URL)
     monkeypatch.setenv("JIRA_EMAIL", EMAIL)
@@ -43,7 +40,6 @@ def sandbox(jira: Jira, monkeypatch: pytest.MonkeyPatch) -> Jira:
 
 @pytest.fixture
 def working_jira(monkeypatch: pytest.MonkeyPatch, env_file: Path) -> None:
-    """An environment set up for a working Jira, and a file that describes the sandbox."""
     monkeypatch.setenv("JIRA_URL", "https://work.example")
     monkeypatch.setenv("JIRA_EMAIL", "work@example.com")
     monkeypatch.setenv("JIRA_TOKEN", "work")

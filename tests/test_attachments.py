@@ -1,5 +1,3 @@
-"""Attachments between the caller and Jira: over stdio as local files, in a host as links."""
-
 import hashlib
 import threading
 import time
@@ -25,8 +23,7 @@ pytestmark = pytest.mark.usefixtures("answered_files")
 
 
 class Transfer(Protocol):
-    def give(self, agent: Agent, name: str, content: bytes) -> dict[str, str]:
-        """What to pass to an operation for this file."""
+    def give(self, agent: Agent, name: str, content: bytes) -> dict[str, str]: ...
 
     def take(self, answer: dict[str, Any]) -> bytes: ...
 
@@ -62,7 +59,6 @@ def passed_on(answer: dict[str, Any]) -> dict[str, str]:
 
 @pytest.fixture
 def links(tmp_path: Path) -> Iterator[Links]:
-    """Files as in a host, served over HTTP."""
     directory = tmp_path / "links"
     directory.mkdir()
     app = Starlette()
@@ -96,8 +92,6 @@ def transfer(request: pytest.FixtureRequest, tmp_path: Path) -> Transfer:
 
 
 class Body(httpx2.SyncByteStream):
-    """The content of an answer, piece by piece; tells what was read of it and whether it is closed."""
-
     def __init__(self, *chunks: bytes | Exception) -> None:
         self.chunks = chunks
         self.read = 0
@@ -115,7 +109,6 @@ class Body(httpx2.SyncByteStream):
 
 
 def _attached(request: httpx2.Request) -> tuple[str, bytes]:
-    """The headers and the content of the only part of a multipart body."""
     boundary = request.headers["content-type"].partition("multipart/form-data; boundary=")[2]
     start, end = f"--{boundary}\r\n".encode(), f"\r\n--{boundary}--\r\n".encode()
     assert request.content.startswith(start)

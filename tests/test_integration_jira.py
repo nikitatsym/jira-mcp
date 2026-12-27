@@ -204,7 +204,6 @@ def test_a_worklog_is_shown_as_it_was_added(agent: Agent, new_issue: Callable[..
 
 
 def _onward(agent: Agent, key: str, *, screen: bool) -> dict[str, Any]:
-    """A transition to another status, with a screen or without one."""
     before = _field(agent, key, "status")["id"]
     offered = agent.call("jira_read", "GetIssueTransitions", issue_key=key)["transitions"]
     found = [t for t in offered if t["to"]["id"] != before and t["hasScreen"] == screen]

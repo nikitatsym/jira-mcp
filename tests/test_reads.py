@@ -1,5 +1,3 @@
-"""Reads: short rows unless the caller names the fields, and nothing unreadable passed off as empty."""
-
 from typing import Any
 
 import httpx2

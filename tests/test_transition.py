@@ -1,5 +1,3 @@
-"""TransitionIssue: what goes along with the change of the status, and what of it is read back."""
-
 from typing import Any
 
 import httpx2
@@ -26,8 +24,6 @@ UNCONFIRMED = "look before you add it with jira_write.AddComment"
 
 @pytest.fixture(autouse=True)
 def moves(jira: Jira) -> None:
-    """Jira makes the transition, sets the fields and adds the comment."""
-
     def saved(_: httpx2.Request) -> httpx2.Response:
         body = jira.sent("POST")[-1]
         update = body.get("update", {}).items()

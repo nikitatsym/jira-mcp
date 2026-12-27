@@ -1,5 +1,3 @@
-"""AddWorklog: how long, and since when."""
-
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
 

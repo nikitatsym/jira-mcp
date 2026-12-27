@@ -1,5 +1,3 @@
-"""After CreateIssue and UpdateIssue: which values in the answer of Jira mean that it has not taken one."""
-
 from typing import Any
 
 import httpx2
