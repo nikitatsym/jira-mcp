@@ -182,14 +182,15 @@ def jira_version() -> dict[str, Any]:
 
 
 Limit = Annotated[
-    int, Field(description="Rows to get at most. total or isLast in the answer tells if there are more.")
+    int,
+    Field(ge=1, description="Rows to get at most. total or isLast in the answer tells if there are more."),
 ]
 
 
 @server.op(jira_read)
 def search_issues(
     jql: str,
-    limit: Limit = 20,
+    limit: Annotated[Limit, Field(le=5000)] = 20,
     next_page_token: Annotated[
         str | Unset, Field(description="nextPageToken of the page before, with the same jql.")
     ] = UNSET,
@@ -341,7 +342,7 @@ def list_labels(limit: Limit = 20) -> dict[str, Any]:
 @server.op(jira_read)
 def search_users(
     query: str,
-    limit: Annotated[int, Field(description="Rows to get at most; there may be more.")] = 20,
+    limit: Annotated[int, Field(ge=1, description="Rows to get at most; there may be more.")] = 20,
 ) -> list[dict[str, Any]]:
     """Search users by name or email, to get their accountId."""
     found = get_client().get_list(

@@ -5,7 +5,10 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import Agent, Jira
+from mcp_plinth.operation import params_schema
 from test_create_issue import adf
+
+from jira_mcp.tools import server
 
 ISSUE = "/rest/api/3/issue/X-1"
 SEARCH = "/rest/api/3/search/jql"
@@ -37,16 +40,40 @@ def no_descriptions(jira: Jira) -> None:
 
 def test_a_search_gives_short_rows_on_every_page(jira: Jira, agent: Agent) -> None:
     jira.on("GET", SEARCH, {"issues": [ROW], "nextPageToken": "t-2", "isLast": False})
-
     first = agent.call("jira_read", "SearchIssues", jql="project = X")
-    token = first["nextPageToken"]
-    second = agent.call("jira_read", "SearchIssues", jql="project = X", limit=0, next_page_token=token)
+    assert first == {"issues": [SHORT], "nextPageToken": "t-2", "isLast": False}
 
-    assert first == second == {"issues": [SHORT], "nextPageToken": "t-2", "isLast": False}
+    jira.on("GET", SEARCH, {"issues": [ROW | {"key": "X-2"}], "isLast": True})
+    token = first["nextPageToken"]
+    second = agent.call("jira_read", "SearchIssues", jql="project = X", limit=5, next_page_token=token)
+    assert second == {"issues": [SHORT | {"key": "X-2"}], "isLast": True}
+
     one, two = (request.url.params for request in jira.requests)
     fields = "assignee,issuetype,key,labels,priority,status,summary,updated,description"
     assert dict(one) == {"jql": "project = X", "maxResults": "20", "fields": fields}
-    assert dict(two) == dict(one) | {"maxResults": "0", "nextPageToken": "t-2"}
+    assert dict(two) == dict(one) | {"maxResults": "5", "nextPageToken": "t-2"}
+
+
+def test_every_limit_is_at_least_one(jira: Jira, agent: Agent) -> None:
+    limits = {
+        operation.name: schema["limit"]
+        for operation in server.operations
+        if "limit" in (schema := params_schema(operation.params)["properties"])
+    }
+    assert {name: limit.get("minimum") for name, limit in limits.items()} == dict.fromkeys(limits, 1)
+    assert "SearchIssues" in limits
+
+    text = agent.refusal("jira_read", "GetIssueChangelog", issue_key="X-1", limit=0)
+    assert "  - limit - Input should be greater than or equal to 1" in text
+    assert jira.requests == []
+
+
+def test_a_search_takes_as_many_rows_as_jira(jira: Jira, agent: Agent) -> None:
+    jira.on("GET", SEARCH, {"issues": []})
+    agent.call("jira_read", "SearchIssues", jql="x", limit=5000)
+    text = agent.refusal("jira_read", "SearchIssues", jql="x", limit=5001)
+    assert "  - limit - Input should be less than or equal to 5000" in text
+    assert len(jira.requests) == 1
 
 
 @pytest.mark.parametrize("fields", ["summary,created", ""])
