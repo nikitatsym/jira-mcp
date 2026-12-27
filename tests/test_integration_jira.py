@@ -132,20 +132,21 @@ def test_every_list_shows_the_brief_as_plain_text(
     in_backlog, in_sprint = three(), three(custom_fields={field: sprint})
 
     def briefs(operation: str, among: dict[str, str | None], **params: Any) -> dict[str, str | None]:
-        rows = agent.call("jira_read", operation, limit=100, **params)["issues"]
-        assert not any("description" in row for row in rows)
-        return {row["key"]: row["brief"] for row in rows if row["key"] in among}
+        # Jira lists a new issue only after a while.
+        until = time.monotonic() + 60
+        while True:
+            rows = agent.call("jira_read", operation, limit=100, **params)["issues"]
+            assert not any("description" in row for row in rows)
+            found = {row["key"]: row["brief"] for row in rows if row["key"] in among}
+            if found == among or time.monotonic() > until:
+                return found
+            time.sleep(1)
 
     assert briefs("GetBoardBacklog", in_backlog, board_id=board["id"]) == in_backlog
     assert briefs("GetSprintIssues", in_sprint, sprint_id=sprint) == in_sprint
 
     both = in_backlog | in_sprint
-    jql = f"key in ({', '.join(both)})"
-    # A new issue is found only after a while.
-    until = time.monotonic() + 60
-    while (found := briefs("SearchIssues", both, jql=jql)) != both and time.monotonic() < until:
-        time.sleep(1)
-    assert found == both
+    assert briefs("SearchIssues", both, jql=f"key in ({', '.join(both)})") == both
 
 
 def test_assign_self_then_unassign(agent: Agent, issue: str) -> None:
