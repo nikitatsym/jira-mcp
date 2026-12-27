@@ -356,11 +356,48 @@ def test_after_an_unknown_outcome_the_hint_names_what_was_sent(
     assert ("If its total is more" in text) == a_page
 
 
-def test_values_as_jira_takes_them_are_no_error(jira: Jira, agent: Agent) -> None:
-    shown = {
-        "priority": {"id": "2", "name": "High"}, "components": [{"id": "1", "name": "api"}],
-        "parent": {"key": "X-3"}, "resolution": {"name": "Done"},
-    }
-    jira.on(*READ, {"fields": shown})
-    fields = {"priority": {"id": "2"}, "components": [{"id": "1"}], "parent": {"key": 3}}
-    agent.call("jira_execute", "TransitionIssue", **PARAMS, resolution="done", fields=fields)
+@pytest.mark.parametrize(
+    ("params", "same", "other"),
+    [
+        ({"fields": {"resolution": {"id": "1"}}}, {"id": "1", "name": "Done"}, {"id": "2", "name": "Done"}),
+        ({"update": {"resolution": [{"set": {"id": "1"}}]}}, {"id": "1", "name": "Done"}, {"id": "2", "name": "Done"}),
+        # Jira goes by the id and does not look at the name.
+        ({"fields": {"priority": {"id": "2", "name": "Low"}}}, {"id": "2", "name": "High"}, {"id": "4", "name": "Low"}),
+        ({"fields": {"parent": {"id": "3"}}}, {"id": "3", "key": "X-3"}, {"id": "4", "key": "X-4"}),
+        ({"fields": {"assignee": {"id": "a-1"}}}, {"accountId": "a-1"}, {"accountId": "a-2"}),
+        (
+            {"update": {"components": [{"set": [{"id": "2"}, {"id": "1"}]}]}},
+            [{"id": "1", "name": "a"}, {"id": "2", "name": "b"}],
+            [{"id": "1", "name": "a"}],
+        ),
+        ({"fields": {"versions": [{"id": "a1"}]}}, [{"id": "a1", "name": "1.0"}], [{"id": "A1", "name": "1.0"}]),
+    ],
+)
+def test_a_value_set_by_its_id_is_compared_by_it(
+    jira: Jira, agent: Agent, params: dict[str, Any], same: Any, other: Any
+) -> None:
+    [[name]] = params.values()
+    jira.on(*READ, {"fields": {name: same}})
+    agent.call("jira_execute", "TransitionIssue", **PARAMS, **params)
+
+    jira.on(*READ, {"fields": {name: other}})
+    text = agent.refusal("jira_execute", "TransitionIssue", **PARAMS, **params)
+    assert f"{name} was to be " in text
+
+
+@pytest.mark.parametrize(
+    ("name", "sent", "shown"),
+    [
+        ("priority", {"id": 2}, {"id": "4", "name": "Low"}),
+        ("parent", {"key": 3}, {"id": "4", "key": "X-4"}),
+        # Jira picks the user.
+        ("assignee", {"id": "-1"}, {"accountId": "the-default"}),
+        ("components", [{"id": "1", "name": "x"}, {"name": "web"}], [{"id": "1", "name": "api"}, {"id": "2", "name": "web"}]),
+        ("customfield_1", {"id": "1"}, {"id": "2"}),
+    ],
+)
+def test_a_value_that_cannot_be_compared_is_no_error(
+    jira: Jira, agent: Agent, name: str, sent: Any, shown: Any
+) -> None:
+    jira.on(*READ, {"fields": {name: shown}})
+    agent.call("jira_execute", "TransitionIssue", **PARAMS, fields={name: sent})

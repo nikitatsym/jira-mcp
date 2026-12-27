@@ -10,7 +10,7 @@ from .inputs import Visibility
 from .prepare import plain_text
 
 _UNCLEAR = object()
-"""A value that cannot be compared, such as a priority by its id where the answer is to have a name."""
+"""A value that cannot be compared."""
 
 _TOLD_BY = {
     "priority": "name",
@@ -22,9 +22,10 @@ _TOLD_BY = {
     "fixVersions": "name",
     "versions": "name",
 }
-"""What tells the values of a field from one another."""
+"""What tells the values of a field from one another, besides the id."""
 
 _LISTS = ("components", "fixVersions", "versions")
+_USERS = ("assignee", "reporter")
 _LONG_TEXTS = ("description", "environment")
 
 
@@ -43,7 +44,8 @@ def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> list[str]:
     """
     fields = fields_of(issue)
     matched, wrong = [], []
-    for name, sent in asked.items():
+    for name, value in asked.items():
+        sent = _by_account(value) if name in _USERS else value
         if name not in fields:
             wrong.append(f"{name} is missing")
         elif name in _LONG_TEXTS and _has_text(sent) and not _has_text(fields[name]):
@@ -62,13 +64,26 @@ def check_fields(asked: Mapping[str, Any], issue: dict[str, Any]) -> list[str]:
     return matched
 
 
+def _by_account(user: Any) -> Any:
+    """Jira takes the accountId as the id too, but shows it only as accountId."""
+    by_id = isinstance(user, dict) and isinstance(user.get("id"), str)
+    return {"accountId": user["id"]} if by_id else user
+
+
 def _is_clear(name: str, sent: Any) -> bool:
     if name in _LONG_TEXTS:
         return sent is None
     # In these cases Jira picks the user.
     if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
         return False
-    return _comparable(name, sent) is not _UNCLEAR
+    return _comparable(name, sent, _key(name, sent)) is not _UNCLEAR
+
+
+def _key(name: str, sent: Any) -> str | None:
+    """By what to compare: Jira goes by the id if there is one, and does not look at the name then."""
+    rows = sent if isinstance(sent, list) else [sent]
+    has_id = any(isinstance(row, dict) and row.get("id") is not None for row in rows)
+    return "id" if has_id and name in _TOLD_BY else _TOLD_BY.get(name)
 
 
 def _has_text(document: Any) -> bool:
@@ -86,15 +101,15 @@ def _difference(name: str, sent: Any, shown: Any) -> str | None:
     """How the value shown differs from the one sent, which has to be a clear one."""
     if name in _LONG_TEXTS:
         return None if _is_cleared(shown) else "was to be None and is not"
-    want, got = _comparable(name, sent), _comparable(name, shown)
+    key = _key(name, sent)
+    want, got = _comparable(name, sent, key), _comparable(name, shown, key)
     if got is _UNCLEAR:
         raise ValueError(f"the answer has a {name} that cannot be read")
-    same = _folded(want) == _folded(got) if _TOLD_BY.get(name) in ("name", "key") else want == got
+    same = _folded(want) == _folded(got) if key in ("name", "key") else want == got
     return None if same else f"was to be {want!r} and is {got!r}"
 
 
-def _comparable(name: str, value: Any) -> Any:
-    key = _TOLD_BY.get(name)
+def _comparable(name: str, value: Any, key: str | None) -> Any:
     if name in _LISTS:
         return _texts([_part(row, key) for row in value]) if isinstance(value, list) else _UNCLEAR
     if name == "labels":
