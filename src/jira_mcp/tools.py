@@ -28,6 +28,7 @@ from .saved import (
     check_fields,
     check_takes_comment,
     check_text,
+    check_time_spent,
     fields_of,
     id_of,
     restriction_of,
@@ -661,7 +662,7 @@ _COMMENT_REMEDY = (
     "answers: restrict that one"
 )
 _WORKLOG_REMEDY = (
-    "If others may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog"
+    "If others may read it, restrict it in Jira or delete it with jira_delete.DeleteWorklog."
 )
 
 
@@ -774,7 +775,10 @@ def add_worklog(
     time_spent: Annotated[
         str | Unset, Field(pattern=r"\S", description="As Jira writes it, such as 2h 30m or 1d.")
     ] = UNSET,
-    time_spent_seconds: Annotated[int | Unset, Field(gt=0)] = UNSET,
+    time_spent_seconds: Annotated[
+        int | Unset,
+        Field(gt=0, multiple_of=60, description="Whole minutes only, such as 5400: Jira drops the seconds."),
+    ] = UNSET,
     comment: PlainText | Unset = UNSET,
     started: Annotated[
         Moment | Unset,
@@ -807,10 +811,15 @@ def add_worklog(
         json=body,
         look=_with_audience(look, visibility, _WORKLOG_REMEDY),
     )
+
+    def check_audience() -> None:
+        with explained(lambda _: _WORKLOG_REMEDY):
+            check_text(received, visibility)
+
     with explained(
-        lambda _: f"A worklog on {issue_key} was saved, do not add it again. See {look}. {_WORKLOG_REMEDY}"
+        lambda _: f"A worklog on {issue_key} was saved, do not add it again. See {look}"
     ):
-        check_text(received, visibility)
+        check_both(check_audience, lambda: check_time_spent(received, time_spent_seconds))
     return received
 
 

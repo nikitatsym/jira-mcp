@@ -194,6 +194,13 @@ def check_text(
         )
 
 
+def check_time_spent(worklog: dict[str, Any], asked: int | Unset) -> None:
+    if asked is not UNSET and (got := worklog.get("timeSpentSeconds")) != asked:
+        raise ToolError(
+            f"The worklog with the id {id_of(worklog)} was to have {asked} seconds, and Jira shows {got!r}."
+        )
+
+
 def _is_as_asked(asked: Visibility, got: dict[str, Any]) -> bool:
     if got.get("type") != asked["type"]:
         return False

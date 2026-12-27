@@ -197,6 +197,11 @@ def test_a_worklog_is_shown_as_it_was_added(agent: Agent, new_issue: Callable[..
     agent.call("jira_delete", "DeleteWorklog", issue_key=key, worklog_id=added["id"])
     assert _field(agent, key, "timetracking")["remainingEstimateSeconds"] == 14400
 
+    added = agent.call("jira_write", "AddWorklog", issue_key=key, time_spent_seconds=3660)
+    [worklog] = _field(agent, key, "worklog")["worklogs"]
+    assert (worklog["id"], worklog["timeSpentSeconds"]) == (added["id"], 3660)
+    assert _field(agent, key, "timetracking")["remainingEstimateSeconds"] == 10740
+
 
 def _onward(agent: Agent, key: str, *, screen: bool) -> dict[str, Any]:
     """A transition to another status, with a screen or without one."""

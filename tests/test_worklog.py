@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
+import httpx2
 import pytest
 from conftest import Agent, Jira
 from test_create_issue import adf
@@ -13,9 +14,17 @@ WORKLOG = ("POST", "/rest/api/3/issue/X-1/worklog")
 
 
 @pytest.fixture(autouse=True)
-def clock(jira: Jira, monkeypatch: pytest.MonkeyPatch) -> None:
+def saves(jira: Jira) -> None:
+    def saved(_: httpx2.Request) -> httpx2.Response:
+        spent = jira.sent("POST")[-1].get("timeSpentSeconds", 9000)
+        return httpx2.Response(201, json={"id": "9", "timeSpentSeconds": spent})
+
+    jira.on(*WORKLOG, saved)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Half an hour passes between two looks at the clock."""
-    jira.on(*WORKLOG, {"id": "9"})
     times = (datetime(2026, 1, 17, 12, 34, 0, 56_789) + n * timedelta(minutes=30) for n in range(9))
 
     class Clock(datetime):
@@ -65,6 +74,7 @@ def test_a_start_is_sent_as_jira_reads_it(
         ({"time_spent": None}, "  - time_spent - "),
         ({"time_spent_seconds": 0}, "  - time_spent_seconds - "),
         ({"time_spent_seconds": -60}, "  - time_spent_seconds - "),
+        ({"time_spent_seconds": 90}, "  - time_spent_seconds - Input should be a multiple of 60"),
         ({"time_spent_seconds": 1.5}, "  - time_spent_seconds - "),
         ({"time_spent_seconds": True}, "  - time_spent_seconds - "),
         ({"time_spent_seconds": None}, "  - time_spent_seconds - "),
@@ -88,3 +98,38 @@ def test_an_unclear_time_is_refused_before_any_request(
 ) -> None:
     assert why in agent.refusal("jira_write", "AddWorklog", issue_key="X-1", **params)
     assert jira.requests == []
+
+
+def test_the_help_tells_that_seconds_are_lost(agent: Agent) -> None:
+    text = agent.text("jira_write", "help", {"search": "AddWorklog"})
+    assert "time_spent_seconds: Whole minutes only" in text
+    assert "Jira drops the seconds" in text
+
+
+@pytest.mark.parametrize("shown", [{"timeSpentSeconds": 60}, {}])
+def test_another_duration_than_the_one_sent_is_an_error(
+    jira: Jira, agent: Agent, shown: dict[str, int]
+) -> None:
+    jira.on(*WORKLOG, {"id": "9"} | shown)
+
+    text = agent.refusal("jira_write", "AddWorklog", issue_key="X-1", time_spent_seconds=120)
+
+    assert f"id 9 was to have 120 seconds, and Jira shows {shown.get('timeSpentSeconds')}." in text
+    assert "A worklog on X-1 was saved, do not add it again." in text
+    assert "delete" not in text, "nobody has asked for a restriction"
+    assert jira.calls == [WORKLOG]
+
+
+def test_a_wrong_duration_and_a_lost_restriction_are_both_told(jira: Jira, agent: Agent) -> None:
+    jira.on(*WORKLOG, {"id": "9", "timeSpentSeconds": 60})
+    only = {"type": "role", "value": "Administrators"}
+
+    text = agent.refusal(
+        "jira_write", "AddWorklog", issue_key="X-1", time_spent_seconds=120, visibility=only
+    )
+
+    assert "was to have 120 seconds, and Jira shows 60" in text
+    assert "Others may be able to read the text with the id 9" in text
+    assert "jira_delete.DeleteWorklog" in text
+    assert text.count("do not add it again") == 1
+    assert jira.calls == [WORKLOG]
