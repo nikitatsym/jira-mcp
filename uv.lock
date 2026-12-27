@@ -347,7 +347,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx2", specifier = ">=2.10" },
-    { name = "mcp-plinth", specifier = ">=0.1.4" },
+    { name = "mcp-plinth", specifier = ">=0.1.5" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-settings", specifier = ">=2.0" },
 ]
@@ -490,20 +490,21 @@ wheels = [
 
 [[package]]
 name = "mcp-plinth"
-version = "0.1.4"
+version = "0.1.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "httpx2" },
     { name = "mcp" },
     { name = "pydantic" },
+    { name = "sentry-sdk" },
     { name = "starlette" },
     { name = "tackbox-report" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1a/c0/dfb509b3e5357516df815840775a084fe66e549da91843511c0d3fafb6bc/mcp_plinth-0.1.4.tar.gz", hash = "sha256:61d06cb8ed8848daeb33cc58dadf82fbf627f961e1d6e647f7844152ed71e794", size = 26451, upload-time = "2026-12-26T04:14:56.993Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/37/dd/29cdd9697a381c3c51383aaaca921a9f81a09197823d913aad86a772d79a/mcp_plinth-0.1.5.tar.gz", hash = "sha256:aa0b518f8edf7baacad7c54daa557fed9b5bb8717a42e40a2d19c27a5a79b67a", size = 26515, upload-time = "2026-12-27T06:31:11.537Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/24/f3298b6448d4ba41c48c1251e3d5b3052dc92f77dea809befd1d9f2d162d/mcp_plinth-0.1.4-py3-none-any.whl", hash = "sha256:aa04d763c7a51c677f9d274f4fc6f3bc7d2b9c28637db120130769f78864f573", size = 32853, upload-time = "2026-12-26T04:14:55.901Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/8c/016839e8c8b94f7301c787cb1aed95566eb3b2d87251ea6f04bc786e2742/mcp_plinth-0.1.5-py3-none-any.whl", hash = "sha256:9795d3c82825661aa38a2c26a2191804508a2f6d70781a9c7e168efac6275da2", size = 32878, upload-time = "2026-12-27T06:31:10.311Z" },
 ]
 
 [[package]]
@@ -761,11 +762,11 @@ wheels = [
 
 [[package]]
 name = "python-dotenv"
-version = "1.2.4"
+version = "1.2.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824, upload-time = "2026-10-01T05:36:10Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/6c/4ad2b1fd498588b670e69dede1e18e9e12674789105b7bf0e373abbd06f2/python_dotenv-1.2.5.tar.gz", hash = "sha256:1167a9181eac99aaee333b23145ef2c9c4f616bb079738aa7f4ccd2bbcaac245", size = 73214, upload-time = "2026-12-26T03:55:13.294Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266, upload-time = "2026-10-01T05:36:08.633Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/a4/fcf237989bf55cbec89815d0520bc804748ff216537b905b8bc1efa902b6/python_dotenv-1.2.5-py3-none-any.whl", hash = "sha256:073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300", size = 25450, upload-time = "2026-12-26T03:55:11.797Z" },
 ]
 
 [[package]]
@@ -903,28 +904,28 @@ wheels = [
 
 [[package]]
 name = "sentry-sdk"
-version = "2.78.0"
+version = "3.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e7/e1/9c0a6e8450d3ecd14f20685d777bef7b6b4a749b0b5bdfaa2320b03fb16e/sentry_sdk-2.78.0.tar.gz", hash = "sha256:225c677475350236a42a8ba4207b9635728ced91030fb3becfdc111dfbd1db97", size = 1098847, upload-time = "2026-12-09T11:09:30.051Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0c/35/9e197be685a532adcb86a4cf7f791b2a590e072b9b65389429e5fdec9c47/sentry_sdk-3.1.0.tar.gz", hash = "sha256:f1c58b825e0399a75b79b624011ad68df74569c4da6b7095d938d5b04639668b", size = 901765, upload-time = "2026-12-10T09:07:44.605Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/ce/2aab32c1f7ce3570b8ace5ae5656dc21060f55bffeaf5eba9b3d9427d777/sentry_sdk-2.78.0-py3-none-any.whl", hash = "sha256:721a5163207c012748aae4f6fd6a176f52ac4d7aab049d34847722ee339b2a37", size = 560877, upload-time = "2026-12-09T11:09:28.34Z" },
+    { url = "https://files.pythonhosted.org/packages/73/e0/613112f430dbb739b3e467ce4211092402f7dcd46f2c656ef2bbcdf136cb/sentry_sdk-3.1.0-py3-none-any.whl", hash = "sha256:9fb72ef170a4f59c82e7f4ff01232beefc0160c1cd0eca713c4dac4e0d2a0687", size = 482897, upload-time = "2026-12-10T09:07:43.418Z" },
 ]
 
 [[package]]
 name = "sse-starlette"
-version = "4.0.2"
+version = "4.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/da/71994d1a28a031c9b295196317ce1131c0c2f6e015ecfff7f2613cd33793/sse_starlette-4.0.2.tar.gz", hash = "sha256:525f5965119cfe176966e305a54cd21ffe804df812e8d77263626c4e15859cc5", size = 61057, upload-time = "2026-12-25T13:19:11.544Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/af/24c17900062dc8707632fa44de66573d6dc587d4fb3fe270a0f74be3c9a2/sse_starlette-4.0.3.tar.gz", hash = "sha256:e5c1b6f43ff93c072b086902b8be604d94c74baa804901e2d0c8aac1adf751e4", size = 61666, upload-time = "2026-12-26T12:11:44.477Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/a7/23048865d42f11e6123915fa829dfe96c15aac737e930827161bf61a9561/sse_starlette-4.0.2-py3-none-any.whl", hash = "sha256:e35ab25d2e5331e7e3bdb86dff5b962561445e599f0e3877bc63721dd5d8b0d3", size = 24089, upload-time = "2026-12-25T13:19:09.963Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/79/8c3013eaa33ebb0b9fb4c809f62863347e996eba5028f45548ae925dc5ab/sse_starlette-4.0.3-py3-none-any.whl", hash = "sha256:bc6cd3ba338313a10e4c44329e4ae1382d95e86bc6ea1349db3c390eef033384", size = 23941, upload-time = "2026-12-26T12:11:42.895Z" },
 ]
 
 [[package]]
@@ -941,14 +942,14 @@ wheels = [
 
 [[package]]
 name = "tackbox-report"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "sentry-sdk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c1/0d/b70f9384173441cdcd9bceae0d8a74649f7fdcf351ead4c85f455faccac9/tackbox_report-0.2.0.tar.gz", hash = "sha256:643f207de8d0c3242b808544f30f59b4dcf36cb8c3689800a4395daa9cd9007d", size = 9855, upload-time = "2026-07-20T02:57:01.567Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/44/771b3b2f34839c5420c3d6e76fe3c11714e7f7d8eba546a7d0df91dfd32b/tackbox_report-0.3.0.tar.gz", hash = "sha256:2572bedf1545442f9584b0f07a15a42b22721e6775bcb8fdd2a2d267b2c74a8d", size = 10384, upload-time = "2026-12-27T07:22:52.292Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/22/7c/7c27d1547eb64b2f348711d0decb07f8a3c426d410f565e511f2b4c0844a/tackbox_report-0.2.0-py3-none-any.whl", hash = "sha256:abad019a78a420e1840592a62cad1e15f9a39adccfb5c0b71054529e070b70fa", size = 7090, upload-time = "2026-07-20T02:57:00.515Z" },
+    { url = "https://files.pythonhosted.org/packages/09/9c/bf5c1de4b3da9ba8d658bcf016d50396650b0a8763e221f423bf075ac32f/tackbox_report-0.3.0-py3-none-any.whl", hash = "sha256:4ee5470df6916de6fc52bd7a90ba1e7a1b6c4e5a250503d166c8bff716be61c2", size = 7237, upload-time = "2026-12-27T07:22:50.89Z" },
 ]
 
 [[package]]
