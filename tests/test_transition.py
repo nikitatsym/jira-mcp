@@ -16,6 +16,7 @@ OLD = {"id": "7", "body": adf("done")}
 OURS = {"id": "9", "body": adf("done")}
 FOREIGN = {"id": "8", "body": adf("unrelated")}
 WORKLOG = {"timeSpent": "1h", "started": "2026-06-08T10:00:00.000+0000", "comment": adf("tested")}
+MINUTES = {"timeSpentSeconds": 5400, "started": "2026-06-08T10:00:00.000+0000"}
 ROLE = {"type": "role", "value": "Administrators"}
 MADE = "The transition was made, do not repeat it."
 NOT_SHOWN = "Jira does not show a new comment with the text that was sent."
@@ -59,6 +60,7 @@ def comments(jira: Jira, before: Any, after: Any) -> None:
         ({"resolution": None}, {"fields": {"resolution": None}}, "resolution"),
         ({"comment": "done"}, {"update": {"comment": COMMENT}}, None),
         ({"update": {"worklog": [{"add": WORKLOG}]}}, {"update": {"worklog": [{"add": WORKLOG}]}}, None),
+        ({"update": {"worklog": [{"add": MINUTES}]}}, {"update": {"worklog": [{"add": MINUTES}]}}, None),
         ({"update": {"worklog": [{"remove": {"id": "9"}}]}}, {"update": {"worklog": [{"remove": {"id": "9"}}]}}, None),
         ({"fields": {"b": None, "a": []}}, {"fields": {"b": None, "a": []}}, "a,b"),
         ({"fields": {}, "update": {}}, {}, None),
@@ -249,6 +251,14 @@ MISSPELLED = {"body": adf("done"), "visibility": {"type": "role", "identifer": "
                 {"update": {"worklog": [{"add": WORKLOG | {"visibilty": ROLE}}]}},
                 {"update": {"worklog": [{"set": [WORKLOG | {"visibility": ROLE}]}]}},
                 {"fields": {"worklog": WORKLOG | {"visibility": ROLE}}},
+            )
+        ),
+        *(
+            (params, f"timeSpentSeconds of a worklog cannot be {seconds!r}. Jira drops what is less than a minute")
+            for seconds, params in (
+                (90, {"update": {"worklog": [{"add": MINUTES}, {"add": MINUTES | {"timeSpentSeconds": 90}}]}}),
+                ("90", {"update": {"worklog": [{"set": [MINUTES | {"timeSpentSeconds": "90"}]}]}}),
+                (90.5, {"fields": {"worklog": MINUTES | {"timeSpentSeconds": 90.5}}}),
             )
         ),
         ({"fields": {"a": 1, "b": 1}, "update": {"b": [{"set": 2}], "a": [{"add": 3}]}}, "a, b is passed more"),
