@@ -92,8 +92,11 @@ sent with what Jira shows. A difference is an error, although the change was mad
 
 - **Fields**, after `CreateIssue`, `UpdateIssue` and `TransitionIssue`: summary, priority, resolution,
   assignee, reporter, parent, due date, labels, components and versions. For descriptions and
-  environments, the server checks only whether text was saved or cleared. For custom fields it checks
+  environments, the server checks only whether text was saved or cleared. For other fields it checks
   only that Jira shows them. Read these back if they matter.
+- **Raw values**, as in `fields` of a transition: compared by the `id` if it is a text, otherwise by the
+  name, the key of a parent or the `accountId`. A value without any of these is not checked.
+- **A user that Jira picks itself**, such as the default assignee: not checked.
 - **Actions of a transition** other than a single `set`, such as `add`: not checked.
 - **The assignee**, after `AssignIssue` and `UnassignIssue`.
 - **Who may read a text**, after `AddComment`, `UpdateComment` and `AddWorklog`: the role or the group.

@@ -74,14 +74,23 @@ def _is_clear(name: str, sent: Any) -> bool:
     # In these cases Jira picks the user.
     if (name, sent) in (("reporter", None), ("assignee", {"accountId": "-1"})):
         return False
+    if name in _LISTS:
+        return isinstance(sent, list) and (not sent or any(map(_told, sent)))
     return _comparable(name, sent, _key(name, sent)) is not _UNCLEAR
 
 
 def _key(name: str, sent: Any) -> str | None:
     """By what to compare: Jira goes by the id if there is one, and does not look at the name then."""
-    rows = sent if isinstance(sent, list) else [sent]
-    has_id = any(isinstance(row, dict) and row.get("id") is not None for row in rows)
-    return "id" if has_id and name in _TOLD_BY else _TOLD_BY.get(name)
+    by_id = name in _TOLD_BY and _part(sent, "id") is not _UNCLEAR
+    return "id" if by_id else _TOLD_BY.get(name)
+
+
+def _told(row: Any) -> dict[str, str]:
+    """The id of a row that was sent, or else its name; empty if it cannot be compared."""
+    for key in ("id", "name"):
+        if (value := _part(row, key)) is not _UNCLEAR:
+            return {key: value}
+    return {}
 
 
 def _has_text(document: Any) -> bool:
@@ -98,12 +107,36 @@ def _is_cleared(text: Any) -> bool:
 def _difference(name: str, sent: Any, shown: Any) -> str | None:
     if name in _LONG_TEXTS:
         return None if _is_cleared(shown) else "was to be None and is not"
-    key = _key(name, sent)
-    want, got = _comparable(name, sent, key), _comparable(name, shown, key)
+    key = "name" if name in _LISTS else _key(name, sent)
+    got = _comparable(name, shown, key)
     if got is _UNCLEAR:
         raise ValueError(f"the answer has a {name} that cannot be read")
+    if name in _LISTS:
+        return _list_difference([*map(_told, sent)], shown)
+    want = _comparable(name, sent, key)
     same = _folded(want) == _folded(got) if key in ("name", "key") else want == got
     return None if same else f"was to be {want!r} and is {got!r}"
+
+
+def _list_difference(asked: list[dict[str, str]], shown: list[dict[str, Any]]) -> str | None:
+    """Neither the order nor how often one is named counts."""
+
+    def is_it(one: dict[str, str], row: dict[str, Any]) -> bool:
+        if "id" in one:
+            return bool(row.get("id") == one["id"])
+        return _folded(row["name"]) == _folded(one["name"])
+
+    clear = [one for one in asked if one]
+    lost = any(not any(is_it(one, row) for row in shown) for one in clear)
+    # One too many may be what a row that cannot be compared has asked for.
+    more = clear == asked and any(not any(is_it(one, row) for one in clear) for row in shown)
+    if not lost and not more:
+        return None
+    if any("id" in one for one in clear):
+        found = [{"id": row.get("id"), "name": row["name"]} for row in shown]
+        return f"was to be {clear!r} and is {found!r}"
+    want, got = ({row["name"] for row in rows} for rows in (clear, shown))
+    return f"was to be {sorted(want)!r} and is {sorted(got)!r}"
 
 
 def _comparable(name: str, value: Any, key: str | None) -> Any:
@@ -131,10 +164,8 @@ def _part(value: Any, key: str | None) -> Any:
     return found if isinstance(found, str) else _UNCLEAR
 
 
-def _folded(value: str | list[str] | None) -> Any:
+def _folded(value: str | None) -> str | None:
     """Jira may find a name or a key whatever its case."""
-    if isinstance(value, list):
-        return {text.casefold() for text in value}
     return value and value.casefold()
 
 

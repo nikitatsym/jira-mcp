@@ -884,8 +884,11 @@ def transition_issue(
 ) -> None:
     """Move an issue to another status by a transition; a resolution and a comment are optional.
 
-    The fields that it sets are then compared with what Jira shows. Of custom fields it is only
-    checked that Jira shows them, of an environment that it is not empty.
+    Then the summary, priority, resolution, assignee, reporter, parent, due date, labels, components
+    and versions that it sets are compared with what Jira shows: by the id if it was passed as a
+    text, otherwise by the name, the key of a parent or the accountId. A value without any of these
+    and a user that Jira picks itself are not checked. Of an environment it is only checked that it
+    is not empty, of other fields that Jira shows them.
     """
     body: dict[str, Any] = {"transition": {"id": transition_id}}
     body_fields, body_update = transition_changes(resolution, comment, fields, update)

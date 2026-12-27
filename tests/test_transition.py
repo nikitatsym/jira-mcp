@@ -380,9 +380,31 @@ def test_after_an_unknown_outcome_the_hint_names_what_was_sent(
             [{"id": "1", "name": "a"}],
         ),
         ({"fields": {"versions": [{"id": "a1"}]}}, [{"id": "a1", "name": "1.0"}], [{"id": "A1", "name": "1.0"}]),
+        ({"fields": {"resolution": {"id": 1, "name": "Done"}}}, {"id": "1", "name": "Done"}, {"id": "2", "name": "Duplicate"}),
+        # In a list each row by its own, and one that cannot be compared does not hide the others.
+        (
+            {"fields": {"components": [{"id": "1", "name": "x"}, {"name": "web"}]}},
+            [{"id": "1", "name": "api"}, {"id": "2", "name": "web"}],
+            [{"id": "3", "name": "x"}, {"id": "2", "name": "web"}],
+        ),
+        (
+            {"fields": {"fixVersions": [{"id": "1"}, {"name": "beta"}]}},
+            [{"id": "1", "name": "1.0"}, {"id": "2", "name": "Beta"}],
+            [{"id": "1", "name": "1.0"}],
+        ),
+        (
+            {"fields": {"components": [{"id": "1"}, {"name": "web"}]}},
+            [{"id": "1", "name": "Web"}],
+            [{"id": "1", "name": "api"}, {"id": "2", "name": "web"}, {"id": "3", "name": "db"}],
+        ),
+        (
+            {"fields": {"versions": [{"id": 5}, {"name": "1.0"}]}},
+            [{"id": "5", "name": "0.9"}, {"id": "6", "name": "1.0"}],
+            [{"id": "5", "name": "0.9"}],
+        ),
     ],
 )
-def test_a_value_set_by_its_id_is_compared_by_it(
+def test_a_value_is_compared_by_what_it_was_set_by(
     jira: Jira, agent: Agent, params: dict[str, Any], same: Any, other: Any
 ) -> None:
     [[name]] = params.values()
@@ -401,7 +423,7 @@ def test_a_value_set_by_its_id_is_compared_by_it(
         ("parent", {"key": 3}, {"id": "4", "key": "X-4"}),
         # Jira picks the user.
         ("assignee", {"id": "-1"}, {"accountId": "the-default"}),
-        ("components", [{"id": "1", "name": "x"}, {"name": "web"}], [{"id": "1", "name": "api"}, {"id": "2", "name": "web"}]),
+        ("components", [{"id": 1}], [{"id": "2", "name": "web"}]),
         ("customfield_1", {"id": "1"}, {"id": "2"}),
     ],
 )
