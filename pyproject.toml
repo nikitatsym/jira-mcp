@@ -33,7 +33,8 @@ dev = [
 
 [tool.pytest.ini_options]
 # The integration tests write to a live Jira, so they run only on request: -m integration.
-addopts = "-m 'not integration'"
+# A longer traceback prints the arguments of calls, the token too, and the logs of the CI are public.
+addopts = "-m 'not integration' --tb=short"
 pythonpath = ["scripts"]
 
 [tool.ruff]
