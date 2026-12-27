@@ -550,12 +550,12 @@ def create_issue(
     affects_versions: AffectsVersions = UNSET,
     custom_fields: CustomFields = UNSET,
 ) -> dict[str, Any]:
-    """Create an issue, then compare its summary, priority, assignee, reporter, parent, due date,
-    labels, components and versions with what was sent.
+    """Create an issue; a description, a priority, an assignee and other fields are optional.
 
-    Of a description and an environment it is only checked that Jira does not show them empty, of
-    custom fields that it shows them. The project, the issue type and a user that Jira picks itself
-    are not checked.
+    Then its summary, priority, assignee, reporter, parent, due date, labels, components and versions
+    are compared with what was sent. Of a description and an environment it is only checked that Jira
+    does not show them empty, of custom fields that it shows them. The project, the issue type and a
+    user that Jira picks itself are not checked.
     """
     named = {
         "project": project_key,
@@ -608,13 +608,14 @@ def update_issue(
     environment: Environment = UNSET,
     custom_fields: CustomFields = UNSET,
 ) -> dict[str, Any]:
-    """Update an issue: only what is passed changes, and lists are replaced.
+    """Change the summary, the description, the priority, the assignee or other fields of an issue.
 
-    The answer names the params that were passed: under matched if Jira now shows the same value,
-    under not_compared if it shows one that it may have rewritten, such as a text. For the rest of
-    the issue call jira_read.GetIssue with fields. The status and the resolution are changed by
-    jira_execute.TransitionIssue. Without anything to change nothing is sent, and the answer has the
-    issue_key as it was passed, even if there is no such issue.
+    Only what is passed changes, and lists are replaced. The answer names the params that were
+    passed: under matched if Jira now shows the same value, under not_compared if it shows one that
+    it may have rewritten, such as a text. For the rest of the issue call jira_read.GetIssue with
+    fields. The status and the resolution are changed by jira_execute.TransitionIssue. Without
+    anything to change nothing is sent, and the answer has the issue_key as it was passed, even if
+    there is no such issue.
     """
     if custom_fields is not UNSET and "resolution" in custom_fields:
         raise ToolError(
@@ -677,7 +678,7 @@ def add_comment(
     body: PlainText,
     visibility: Restriction = UNSET,
 ) -> dict[str, Any]:
-    """Add a comment to an issue, for everybody who sees it or only for a role or a group.
+    """Add a comment to an issue, for everybody who sees it or, with visibility, for a role or a group.
 
     A role or a group does not make it an internal note of Jira Service Management, which this server
     cannot add. There jsdPublic in an answer tells whether the customer sees the comment.
@@ -705,11 +706,12 @@ def update_comment(
     body: PlainText,
     visibility: Annotated[
         OnlyFor | Unset,
-        Field(description="Who may read the comment; if omitted, those who may now."),
+        Field(description="Who may read the comment; if omitted, the role or group that may now."),
     ] = UNSET,
 ) -> dict[str, Any]:
-    """Replace the text of a comment.
+    """Replace the text of a comment, and with visibility also the role or group that may read it.
 
+    It is not checked whether an internal note of Jira Service Management stays internal.
     A reply has the visibility of the comment that it answers, and Jira refuses another one for it.
     Changing that of the answered comment changes that of its replies.
     """
@@ -788,9 +790,10 @@ def add_worklog(
     ] = UNSET,
     visibility: Restriction = UNSET,
 ) -> dict[str, Any]:
-    """Log work on an issue, which also reduces its remaining estimate by the time spent.
+    """Log work on an issue; a comment and a visibility are optional.
 
-    Pass exactly one of time_spent and time_spent_seconds.
+    It also reduces the remaining estimate of the issue by the time spent. Pass exactly one of
+    time_spent and time_spent_seconds.
     """
     if (time_spent is UNSET) == (time_spent_seconds is UNSET):
         raise ToolError("Nothing was sent: pass exactly one of time_spent and time_spent_seconds.")
@@ -879,7 +882,11 @@ def transition_issue(
         ),
     ] = UNSET,
 ) -> None:
-    """Move an issue to another status, by a transition that it offers now."""
+    """Move an issue to another status by a transition; a resolution and a comment are optional.
+
+    The fields that it sets are then compared with what Jira shows. Of custom fields it is only
+    checked that Jira shows them, of an environment that it is not empty.
+    """
     body: dict[str, Any] = {"transition": {"id": transition_id}}
     body_fields, body_update = transition_changes(resolution, comment, fields, update)
     if body_fields:

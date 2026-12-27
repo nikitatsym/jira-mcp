@@ -1,5 +1,3 @@
-"""What an agent sees of the server as a whole: the tools, their help, wrong calls and failures."""
-
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +33,24 @@ def test_a_group_tells_how_to_go_on_from_its_description(agent: Agent, group: st
     schema = agent.call(group, "schema", op=json.loads(name))
     assert json.loads(params).keys() <= schema["properties"].keys()
     assert json.loads(params).keys() >= set(schema["required"])
+
+
+@pytest.mark.parametrize(
+    ("group", "param", "operations"),
+    [
+        ("jira_execute", "resolution", ["TransitionIssue"]),
+        ("jira_execute", "comment", ["TransitionIssue"]),
+        ("jira_write", "comment", ["AddComment", "UpdateComment", "AddWorklog"]),
+        ("jira_write", "visibility", ["AddComment", "UpdateComment", "AddWorklog"]),
+        ("jira_write", "description", ["CreateIssue", "UpdateIssue"]),
+        ("jira_write", "priority", ["CreateIssue", "UpdateIssue"]),
+    ],
+)
+def test_a_search_for_a_param_finds_the_operations_that_take_it(
+    agent: Agent, group: str, param: str, operations: list[str]
+) -> None:
+    text = agent.text(group, "help", {"search": param})
+    assert [name for name in operations if f"\n  {name}(" not in text] == []
 
 
 @pytest.mark.parametrize(
@@ -117,7 +133,6 @@ def test_a_success_comes_as_jira_has_sent_it(jira: Jira, agent: Agent) -> None:
 
 
 def test_instances_in_one_process_do_not_mix(jira: Jira) -> None:
-    """A host serves several: each call has the address and the credential of its own."""
     both_called = threading.Barrier(2, timeout=20)
     fails = {"first.example"}
 
