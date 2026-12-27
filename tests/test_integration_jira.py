@@ -269,6 +269,7 @@ def test_priority_change_is_applied(agent: Agent, issue: str) -> None:
     assert _field(agent, issue, "priority")["id"] == others[0]["id"]
 
 
+@pytest.mark.usefixtures("answered_files")
 def test_attachment_upload_download_delete(agent: Agent, issue: str, tmp_path: Path) -> None:
     payload = bytes(range(256)) * 3
     name = "\u043e\u0442\u0447\u0451\u0442 1.bin"
