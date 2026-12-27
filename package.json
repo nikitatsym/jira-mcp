@@ -4,7 +4,7 @@
   "scripts": {
     "test": "uv run pytest tests/",
     "test:integration": "uv run pytest tests/ -m integration -v",
-    "test:all": "uv run pytest tests/ -o addopts= -v",
+    "test:all": "uv run pytest tests/ -m \"\" -v",
     "typecheck": "uv run mypy src/",
     "jira:bootstrap": "uv run python scripts/bootstrap.py"
   }
