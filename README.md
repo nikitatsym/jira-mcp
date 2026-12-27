@@ -40,17 +40,17 @@ installs an old release and does not say so.
 | `JIRA_URL` | Needed. The address of the Jira site |
 | `JIRA_EMAIL` | Needed. The email address of the account |
 | `JIRA_TOKEN` | Needed. Its API token |
-| `MCP_BRIEF_MAX` | Lists of issues show the `<brief>one-line summary</brief>` of a description, so a new description needs one. This is its limit in characters, 100 by default; with 0 no description needs one |
+| `MCP_BRIEF_MAX` | The longest `<brief>one-line summary</brief>` in a description, in characters. 100 by default. Lists of issues show this summary, so a new description must have one; with 0 it need not |
 | `SENTRY_DSN` or `GLITCHTIP_DSN` | Where [crashes](#errors) are reported. Without it they are only logged |
 
 `jira-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of
-stdio. Only programs on this machine can use it, unless `MCP_BEARER_TOKEN` is set: then every request
-needs `Authorization: Bearer <token>`, and `--host` may be any address. For access from another machine
-use HTTPS, for example from a reverse proxy. In this mode the server lists attachments, but takes and
-returns no [files](#files).
+stdio. Only programs on this machine can connect to it. If you set `MCP_BEARER_TOKEN`, `--host` can be
+any address, and every request needs `Authorization: Bearer <token>`. For access from another machine
+use HTTPS, for example from a reverse proxy. With `--http` the server lists attachments, but cannot
+upload or download them.
 
-The package has what a [host](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/hosting.md) needs
-to serve several instances from one process: `mcp`, `Settings`, `JiraClient` and `client_var`.
+One process can also [host](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/hosting.md) several
+instances of the server.
 
 ## Use
 
@@ -87,12 +87,20 @@ first rows, as many as `limit` asks for and Jira allows.
 
 ### Changes
 
-Jira may answer with success and still ignore or change what was sent. So after `CreateIssue`,
-`UpdateIssue`, `AssignIssue`, `UnassignIssue` and a transition that sets fields, the server compares the
-fields with what Jira shows. A difference is an error, although the change was made. Of a description
-and an environment it sees only whether the text is gone, and custom fields it cannot compare: read
-these back if they matter. A comment on a transition is refused unless the transition has a screen,
-since Jira would drop it, and afterwards the server looks for it on the issue.
+Jira may answer with success and still ignore or change what was sent. So the server compares what it
+sent with what Jira shows. A difference is an error, although the change was made.
+
+- **Fields**, after `CreateIssue`, `UpdateIssue` and `TransitionIssue`: summary, priority, resolution,
+  assignee, reporter, parent, due date, labels, components and versions. For descriptions and
+  environments, the server checks only whether text was saved or cleared. For custom fields it checks
+  only that Jira shows them. Read these back if they matter.
+- **Actions of a transition** other than a single `set`, such as `add`: not checked.
+- **The assignee**, after `AssignIssue` and `UnassignIssue`.
+- **Who may read a text**, after `AddComment`, `UpdateComment` and `AddWorklog`: the role or the group.
+  It does not check whether a comment is an internal note of Jira Service Management.
+- **The time of a worklog**, if it was sent as `time_spent_seconds`.
+- **A comment on a transition**: Jira drops it if the transition has no screen, so the server refuses
+  it then. After the transition it looks for the comment on the issue.
 
 The server never repeats a change. If Jira may have made one before a call failed, the error says so and
 names the call that shows it. If the MCP client stops waiting, there is no such error: look before you
@@ -131,29 +139,35 @@ what looks like a credential masked;
 |---|---|
 | `./dev.py check` | ruff, mypy, tackbox and the unit tests, as in CI. It needs no Jira |
 | `./dev.py hook` | makes the check the pre-commit hook of the clone |
-| `uv run python scripts/bootstrap.py` | tries the sandbox: creates an issue there and deletes it |
+| `uv run python scripts/bootstrap.py` | checks the sandbox: creates an issue there and deletes it |
 | `./dev.py e2e` | the integration tests, which create, change and delete issues in the sandbox |
 
-The sandbox is `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN` and `JIRA_TEST_PROJECT`, the key of a project: all
-four from the environment if it has `JIRA_TEST_PROJECT`, otherwise all four from `tests/.env`, which git
-ignores. The project needs the issue type Task with environment, labels, due date and priority on its
-screens, the fields Sprint and Time tracking (for the original estimate) on the screen for new issues, at
-least two priorities, the link type Blocks, a Scrum board with an active or future sprint, and an account
-with the project role Administrators that may assign, be assigned, comment, attach, link, log work and
-delete. Its workflow needs a transition to another status without a screen, and one with a screen that
-has the field Resolution and requires nothing else.
+The sandbox is a Jira project for the tests. `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN` and
+`JIRA_TEST_PROJECT`, the key of the project, name it: all four come from the environment if it has
+`JIRA_TEST_PROJECT`, otherwise all four from `tests/.env`, which git ignores. The project needs:
+
+- the issue type Task, with environment, labels, due date and priority on its screens, and with Sprint
+  and Time tracking (for the original estimate) on the screen for new issues
+- at least two priorities, and the link type Blocks
+- a Scrum board with an active or future sprint
+- a workflow with a transition to another status without a screen, and with one whose screen has the
+  field Resolution and requires nothing else
+- an account with the project role Administrators that may assign, be assigned, comment, attach, link,
+  log work and delete
 
 `tests/test_swagger_conformance.py` compares the requests of all operations with Atlassian's
 specifications in `tests/specs/`, and tells how to update these.
 
 ### Releases
 
-A push to `main` that changes the server, its tests, `docs/` or the build files is released as soon as
-the check passes. The integration tests run beside it and hold nothing up, so run them before the push.
+A push to `main` is released as soon as the check passes, if it changes `src/`, `tests/`, `docs/`,
+`dev.py`, `pyproject.toml`, `package.json` or `.github/workflows/ci.yml`. A push or a pull request that
+changes only other files, such as `scripts/` or `uv.lock`, starts no CI, not even the check. The
+integration tests run beside the release and do not stop it, so run them before the push.
 
 If a release is on GitHub but not in the package index, start the workflow **Pages** with its version.
 
-CI also runs once a week, which shows when Jira changes. It does not keep the sandbox alive: Atlassian
-turns off an idle free site despite these runs, so log in to it in the browser now and then. GitHub
-disables such a workflow after 60 days without activity in the repository, and then a push releases
-nothing until somebody enables it under **Actions**.
+Once a week CI runs the integration tests, which shows when Jira changes. These runs do not keep the
+sandbox alive: Atlassian turns off a free site that nobody uses in the browser, so log in there now and
+then. GitHub disables the workflow after 60 days without activity in the repository. Then a push
+releases nothing until somebody enables it under **Actions**.

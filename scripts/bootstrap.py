@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Jira sandbox access for integration tests.
-
-Confirms auth, checks that the configured test project exists, has the issue
-type Task and allows create+delete of a draft issue. Does NOT create the
-project - Jira Cloud project creation needs admin rights and a tenant-specific
-templateKey. What else the tests need from it, such as a Scrum board with a sprint
-and the field for the estimate, is in the README, Development.
-"""
+"""Check that the sandbox for the integration tests takes issues; the README, Development, describes it."""
 
 import os
 import sys
@@ -57,7 +50,6 @@ def _read_env_file() -> dict[str, str]:
 
 @contextmanager
 def _step(code: int, failure: str) -> Iterator[None]:
-    """End the script with `code` if Jira refuses this step, breaks it or does not answer."""
     try:
         yield
     except (ToolError, APIError, httpx2.HTTPError, httpx2.InvalidURL, ValueError) as exc:
@@ -78,11 +70,7 @@ def main() -> None:
         client.check()
     print(f"auth ok: {env['JIRA_URL']}")
 
-    if_missing = (
-        "if there is none, create it in the Jira UI from the Scrum template, with an active or future "
-        "sprint, the field Time tracking for the estimate and what else the README, Development, lists"
-    )
-    with _step(3, f"project '{project_key}' not accessible; {if_missing}"):
+    with _step(3, f"project '{project_key}' not accessible, see the README, Development"):
         project = client.get(f"/rest/api/3/project/{project_key}")
     issue_types = [t["name"] for t in project.get("issueTypes", [])]
     if "Task" not in issue_types:
@@ -104,7 +92,7 @@ def main() -> None:
     print(f"deleted {probe}")
 
     print("\nthe project takes issues; to run the integration tests:")
-    print("  npm run test:integration   # or: uv run pytest tests/ -m integration")
+    print("  ./dev.py e2e")
 
 
 if __name__ == "__main__":
