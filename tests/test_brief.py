@@ -1,9 +1,9 @@
-import os
-import subprocess
+import importlib
 import sys
 
 import pytest
-from conftest import Agent, Jira
+from conftest import Agent, Jira, agent_of
+from test_create_issue import adf
 from test_saved_fields import PARAMS, shows, writes
 
 TOLD = "Include a <brief>summary</brief> of at most 100 characters"
@@ -15,7 +15,7 @@ def accepting(jira: Jira) -> None:
 
 
 @writes
-@pytest.mark.parametrize("description", ["no tag", f"<brief>{'x' * 101}</brief>"])
+@pytest.mark.parametrize("description", ["", "no tag", f"<brief>{'x' * 101}</brief>"])
 def test_a_description_without_a_short_brief_is_refused_before_any_request(
     jira: Jira, agent: Agent, operation: str, description: str
 ) -> None:
@@ -38,15 +38,18 @@ def test_a_description_may_be_omitted_and_its_brief_is_explained(
     assert TOLD in agent.text("jira_write", "help", {"search": operation})
 
 
-def test_the_limit_is_that_of_the_process() -> None:
-    show = (
-        "from jira_mcp.tools import server\n"
-        "for operation in server.operations:\n"
-        "    if 'description' in operation.params.model_fields:\n"
-        "        print(operation.params.model_fields['description'].description)\n"
-    )
-    env = os.environ | {"MCP_BRIEF_MAX": "7"}
-    done = subprocess.run([sys.executable, "-c", show], env=env, check=True, capture_output=True, text=True)
-    descriptions = done.stdout.splitlines()
-    assert len(descriptions) == 2
-    assert all("at most 7 characters" in description for description in descriptions)
+@writes
+def test_with_a_limit_of_0_a_description_needs_no_brief(
+    jira: Jira, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    # The limit is read when the server is imported.
+    monkeypatch.setenv("MCP_BRIEF_MAX", "0")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "jira_mcp"]:
+        monkeypatch.delitem(sys.modules, name)
+    server = importlib.import_module("jira_mcp.tools").server
+
+    with agent_of(jira.client(), server) as agent:
+        agent.call("jira_write", operation, **PARAMS[operation], description="no tag")
+
+    [sent] = jira.sent("POST") + jira.sent("PUT")
+    assert sent["fields"]["description"] == adf("no tag")

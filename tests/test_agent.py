@@ -126,10 +126,33 @@ def test_a_failure_tells_the_reason_without_credentials(jira: Jira, agent: Agent
     assert SECRET not in text
 
 
-def test_a_success_comes_as_jira_has_sent_it(jira: Jira, agent: Agent) -> None:
-    project = {"key": "X", "description": "token: abc, see https://x.example/?q=1#top"}
-    jira.on("GET", "/rest/api/3/project/X", project)
-    assert agent.call("jira_read", "GetProject", project_key="X") == project
+@pytest.mark.parametrize(
+    ("operation", "params", "path", "answer"),
+    [
+        (
+            "GetProject", {"project_key": "X"}, "project/X",
+            {"key": "X", "description": "token: abc, see https://x.example/?q=1#top"},
+        ),
+        ("GetMyself", {}, "myself", {"accountId": "a-1", "displayName": "Jane"}),
+        (
+            "GetIssueTransitions", {"issue_key": "X-1"}, "issue/X-1/transitions",
+            {"transitions": [{"id": "31", "name": "Done", "hasScreen": False}]},
+        ),
+        ("ListPriorities", {}, "priority", [{"id": "1", "name": "High"}]),
+        ("ListLabels", {}, "label", {"total": 1, "values": ["a"]}),
+        (
+            "ListIssueTypes", {"project_key": "X"}, "issue/createmeta/X/issuetypes",
+            {"issueTypes": [{"id": "3", "name": "Task"}]},
+        ),
+        ("ListComponents", {"project_key": "X"}, "project/X/components", [{"id": "1", "name": "api"}]),
+        ("ListVersions", {"project_key": "X"}, "project/X/versions", [{"id": "5", "name": "1.0"}]),
+    ],
+)
+def test_a_success_comes_as_jira_has_sent_it(
+    jira: Jira, agent: Agent, operation: str, params: dict[str, str], path: str, answer: Any
+) -> None:
+    jira.on("GET", f"/rest/api/3/{path}", answer)
+    assert agent.call("jira_read", operation, **params) == answer
 
 
 def test_instances_in_one_process_do_not_mix(jira: Jira) -> None:

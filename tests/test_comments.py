@@ -223,12 +223,19 @@ def test_an_update_without_visibility_keeps_the_restriction(
     assert jira.sent("PUT") == [{"body": adf("internal")}]
 
 
-@pytest.mark.parametrize("shown", [{}, {"visibility": {"type": "role", "identifier": "Users"}}])
+@pytest.mark.parametrize(
+    ("comment", "shown"),
+    [
+        ({"id": "7"}, {}),
+        ({"id": "7"}, {"visibility": {"type": "role", "identifier": "Users"}}),
+        ({"id": "7", "parentId": 6}, {}),
+    ],
+)
 def test_a_restriction_that_an_update_has_lost_is_an_error(
-    jira: Jira, agent: Agent, shown: dict[str, Any]
+    jira: Jira, agent: Agent, comment: dict[str, Any], shown: dict[str, Any]
 ) -> None:
-    jira.on(*READ, {"id": "7", "visibility": SHOWN_ROLE})
-    jira.on(*PUT, {"id": "7", **shown})
+    jira.on(*READ, comment | {"visibility": SHOWN_ROLE})
+    jira.on(*PUT, comment | shown)
 
     text = agent.refusal("jira_write", "UpdateComment", **_params("UpdateComment"))
 
