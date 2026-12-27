@@ -1,7 +1,5 @@
 name: Pages
 
-# Publishes the package index and the setup page again from the releases that exist, for when a
-# release was made but its last steps failed.
 on:
   workflow_dispatch:
     inputs:

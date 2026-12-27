@@ -1,5 +1,3 @@
-"""From the params of an operation to the JSON of Jira, and from its texts back to plain ones."""
-
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
@@ -8,7 +6,6 @@ from mcp_plinth import UNSET, ToolError, Unset
 
 
 def text_to_adf(text: str) -> dict[str, Any]:
-    """Atlassian Document Format with a paragraph for each line."""
     paragraphs = [
         {"type": "paragraph", "content": [{"type": "text", "text": line}] if line else []}
         for line in text.split("\n")
@@ -17,7 +14,6 @@ def text_to_adf(text: str) -> dict[str, Any]:
 
 
 _ONE_TEXT = ("paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption")
-"""The nodes whose content is the pieces of one text."""
 
 
 def plain_text(body: Any) -> str:
@@ -50,7 +46,6 @@ def jira_time(moment: datetime) -> str:
 
 
 _OPEN_WORKLOG = {"id", "comment", "started", "timeSpent", "timeSpentSeconds", "properties"}
-"""What a worklog has in the specification, without visibility."""
 
 
 def _refuse_audience(worklogs: list[Any]) -> None:
@@ -71,7 +66,6 @@ def transition_changes(
     fields: dict[str, Any] | Unset,
     update: Mapping[str, Any] | Unset,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The fields to set and the actions on fields. One that is named twice would be lost or done twice."""
     done = None if resolution is None else {"name": resolution}
     short_fields = {} if resolution is UNSET else {"resolution": done}
     short_update = {} if comment is UNSET else {"comment": [{"add": {"body": text_to_adf(comment)}}]}
@@ -91,6 +85,7 @@ def transition_changes(
         )
     actions = update.get("worklog", [])
     _refuse_audience([fields.get("worklog"), *(value for a in actions for value in a.values())])
+    # Jira would lose one of the two or do both.
     named = [*short_fields, *fields, *update]
     if twice := sorted({name for name in named if named.count(name) > 1}):
         raise ToolError(
@@ -101,7 +96,7 @@ def transition_changes(
 
 
 def values_set(update: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    """The fields that are only set. What other actions make of a field, the request does not tell."""
+    """Without the other actions: what they make of a field, the request does not tell."""
     return {
         name: actions[0]["set"]
         for name, actions in update.items()
@@ -113,7 +108,6 @@ def _by_name(names: list[str]) -> list[dict[str, str]]:
     return [{"name": name} for name in names]
 
 
-# How Jira takes the value of a param. The others, and every null, go as they are.
 _WRAPPED: dict[str, Callable[[Any], Any]] = {
     "project": lambda key: {"key": key},
     "issuetype": lambda name: {"name": name},
@@ -128,7 +122,6 @@ _WRAPPED: dict[str, Callable[[Any], Any]] = {
     "versions": _by_name,
 }
 
-# The params whose fields have another name in Jira.
 _PARAMS = {
     "project": "project_key",
     "issuetype": "issue_type",
@@ -146,10 +139,6 @@ def param_of(field: str) -> str:
 def issue_fields(
     named: Mapping[str, Any], custom_fields: dict[str, Any] | Unset
 ) -> dict[str, Any]:
-    """The fields for Jira: the params in `named`, by the name of their field, and the custom ones.
-
-    What the caller has omitted is left out; null, [] and "" are values.
-    """
     custom = {} if custom_fields is UNSET else custom_fields
     if taken := sorted(named.keys() & custom.keys()):
         params = ", ".join(map(param_of, taken))

@@ -1,5 +1,3 @@
-"""Types of params that have rules of their own; what breaks one is refused before any request."""
-
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, NotRequired, TypedDict

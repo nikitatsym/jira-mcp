@@ -1,7 +1,4 @@
-"""Short forms of what Jira answers.
-
-A row that cannot be read is an error. Left out, it would look as if there were no such thing.
-"""
+"""A row that cannot be read is an error. Left out, it would look as if there were no such thing."""
 
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +15,6 @@ _PREVIEW = 200
 
 
 def rows[T](found: Any, name: str, short: Callable[[dict[str, Any]], T]) -> list[T]:
-    """The list `name` of an answer, each row in its short form."""
     if isinstance(found, list):
         return [_row(row, f"{name}[{index}]", short) for index, row in enumerate(found)]
     raise ValueError(f"the answer has no list {name}")
@@ -34,14 +30,12 @@ def _row[T](row: Any, place: str, short: Callable[[dict[str, Any]], T]) -> T:
 def page(
     answer: dict[str, Any], name: str, short: Callable[[dict[str, Any]], Any]
 ) -> dict[str, Any]:
-    """The answer with its list `name` in short form."""
     return answer | {name: rows(answer.get(name), name, short)}
 
 
 def rows_of_issue[T](
     issue: dict[str, Any], field: str, short: Callable[[dict[str, Any]], T]
 ) -> list[T]:
-    """The rows of a field. If Jira does not show it, that does not mean that it has none."""
     found = fields_of(issue).get(field)
     if found is None:
         raise ToolError(
@@ -62,7 +56,6 @@ field = only("id", "name", "custom")
 
 
 def _name(value: Any, key: str = "name") -> Any:
-    """The name of an object, or all of it if it has none; only null becomes null."""
     if value is None:
         return None
     if isinstance(value, dict):
@@ -126,7 +119,6 @@ def attachment(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def clean(issue: dict[str, Any]) -> dict[str, Any]:
-    """A whole issue without what is seldom needed, and with previews of its comments."""
     fields = {
         name: value
         for name, value in fields_of(issue).items()

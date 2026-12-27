@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Repo entry point per specs/general/dev-script.md."""
 from __future__ import annotations
 
 import os
@@ -23,7 +22,6 @@ CMDS: dict[str, list[list[str]]] = {
 
 
 def install_hook() -> int:
-    """Point git at the repo's tracked pre-commit hook. Idempotent."""
     root = Path(__file__).resolve().parent
     if (root / ".githooks" / "pre-commit").exists():
         return subprocess.run(

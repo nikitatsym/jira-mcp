@@ -1,5 +1,3 @@
-"""What an error tells about a write besides its reason."""
-
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 

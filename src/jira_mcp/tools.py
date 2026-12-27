@@ -39,7 +39,6 @@ get_client = server.get_client
 
 
 def _read(operation: str, **params: str) -> str:
-    """A call of jira_read as the agent has to write it."""
     return f'jira_read(operation="{operation}", params={json.dumps(params)})'
 
 
@@ -53,7 +52,7 @@ _ACCEPTED = "Jira has accepted the change, only the check after it failed. Look 
 
 
 def _assignee(issue: dict[str, Any]) -> str | None:
-    """The accountId of the assignee. Only an explicit null says that there is none."""
+    """Only an explicit null says that there is none."""
     fields = fields_of(issue)
     if "assignee" not in fields:
         raise ValueError("the answer has no field assignee")
@@ -66,7 +65,7 @@ def _assignee(issue: dict[str, Any]) -> str | None:
 
 
 def _whole_file(response: httpx2.Response, size: int) -> Iterator[bytes]:
-    """The body, which has to have `size` bytes: an error here leaves no file and no link."""
+    """An error here leaves no file and no link."""
     path = response.request.url.path
     if response.status_code != 200:
         raise APIError(response.status_code, "GET", path, "expected the whole file with status 200")
@@ -86,7 +85,7 @@ def _issue_error(row: dict[str, Any]) -> str:
 
 
 def _with_descriptions(found: dict[str, Any]) -> dict[str, Any]:
-    """The issues of the Agile API with their descriptions, which it has only in wiki markup."""
+    """The Agile API has the descriptions only in wiki markup."""
     ids = short.rows(found.get("issues"), "issues", id_of)
     # Jira takes at most 100 issues in a request.
     pages = (
@@ -115,7 +114,6 @@ def _with_descriptions(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def _newest_comments(issue_key: str) -> list[dict[str, Any]]:
-    """The newest first, enough of them to tell which ones a change has added."""
     found = get_client().get(
         f"/rest/api/3/issue/{issue_key}/comment", params={"orderBy": "-created", "maxResults": 20}
     )

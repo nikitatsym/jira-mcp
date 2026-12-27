@@ -10,7 +10,6 @@ from .inputs import Visibility
 from .prepare import plain_text
 
 _UNCLEAR = object()
-"""A value that cannot be compared."""
 
 _TOLD_BY = {
     "priority": "name",
@@ -22,7 +21,6 @@ _TOLD_BY = {
     "fixVersions": "name",
     "versions": "name",
 }
-"""What tells the values of a field from one another, besides the id."""
 
 _LISTS = ("components", "fixVersions", "versions")
 _USERS = ("assignee", "reporter")
@@ -98,7 +96,6 @@ def _is_cleared(text: Any) -> bool:
 
 
 def _difference(name: str, sent: Any, shown: Any) -> str | None:
-    """How the value shown differs from the one sent, which has to be a clear one."""
     if name in _LONG_TEXTS:
         return None if _is_cleared(shown) else "was to be None and is not"
     key = _key(name, sent)
@@ -152,7 +149,6 @@ def id_of(thing: dict[str, Any], name: str = "id") -> str:
 
 
 def check_attached(uploaded: list[Any], file: InputFile) -> None:
-    """Refuse an upload after which Jira does not show exactly this file."""
     if len(uploaded) != 1 or not isinstance(uploaded[0], dict):
         raise ValueError(f"the answer has {len(uploaded)} rows and not one attachment")
     name, size = uploaded[0].get("filename"), uploaded[0].get("size")
@@ -164,7 +160,6 @@ def check_attached(uploaded: list[Any], file: InputFile) -> None:
 
 
 def check_takes_comment(transition_id: str, answer: dict[str, Any]) -> None:
-    """Refuse a transition unless Jira shows its screen: without one Jira would drop a comment."""
     offered = answer.get("transitions")
     if not isinstance(offered, list) or not all(isinstance(row, dict) for row in offered):
         raise ValueError("the answer has no list of transitions")

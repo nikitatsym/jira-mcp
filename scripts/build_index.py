@@ -16,7 +16,6 @@ PAUSE = 3.0
 
 
 def released() -> list[str]:
-    """The addresses of the files of all releases."""
     releases = f"repos/{os.environ['GITHUB_REPOSITORY']}/releases"
     command = ["gh", "api", releases, "--paginate", "--jq", ".[].assets[].browser_download_url"]
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.split()

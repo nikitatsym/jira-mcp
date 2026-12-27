@@ -16,7 +16,6 @@ _log = logging.getLogger("jira_mcp.client")
 # Jira stores a file before it answers; a gateway drops a call after 10 minutes.
 _FILE_TIMEOUT = httpx2.Timeout(30.0, read=540.0)
 
-
 _NOT_SENT = (
     httpx2.ConnectError,
     httpx2.ConnectTimeout,
@@ -42,7 +41,6 @@ class JiraClient:
         )
 
     def check(self) -> dict[str, Any]:
-        """Verify the credential; returns what `jira_version` reports as `service`."""
         if self._missing:
             raise ValueError(f"not set: {', '.join(self._missing)}")
         path = "/rest/api/3/myself"
@@ -64,7 +62,6 @@ class JiraClient:
 
     @contextmanager
     def stream(self, path: str, *, params: dict[str, Any]) -> Iterator[httpx2.Response]:
-        """A response whose body is still to be read."""
         response = self._send("GET", path, stream=True, params=params, timeout=_FILE_TIMEOUT)
         with closing(response):
             yield response
@@ -107,7 +104,6 @@ class JiraClient:
     def _send(
         self, method: str, path: str, *, stream: bool = False, **request: Any
     ) -> httpx2.Response:
-        """The response if Jira has carried the request out, else an error with all that it says."""
         started = time.perf_counter()
         try:
             built = self._http.build_request(method, path, **request)
@@ -135,7 +131,6 @@ _WANTED: dict[type[Any], str] = {dict: "a JSON object", list: "a JSON array", ob
 
 
 def _what_is_known(look: str, exc: Exception) -> str:
-    """What to add to the error of a change; nothing if Jira has refused it."""
     if isinstance(exc, _NOT_SENT):
         return "Nothing was sent."
     if isinstance(exc, ToolError) or (isinstance(exc, APIError) and 300 <= exc.status < 500):
@@ -156,7 +151,6 @@ def _parsed_if_any(response: httpx2.Response) -> Any:
 
 
 def _parsed[T](kind: type[T], response: httpx2.Response) -> T:
-    """The JSON of a success; anything but `kind` breaks the contract of Jira."""
     request = response.request
 
     def broken(got: str) -> APIError:
