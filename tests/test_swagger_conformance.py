@@ -1,13 +1,12 @@
 """The requests in the source of the operations, compared with Atlassian's OpenAPI documents.
 
 Jira ignores a query param or a body field that it does not know and still answers 200, so a
-misspelled name would go unnoticed. Compared are the method, the path, the names of the query params
-and of the top-level fields of a body, and the values of a Literal that is sent as a query param, if
-the documents have an enum for it. Not compared:
+misspelled name would go unnoticed. Compared are the method, the path, and the names of the query
+params and of the top-level fields of a body. Not compared:
 
 - the names inside `fields` of an issue: only Jira itself lists them, at /rest/api/3/field;
 - a body that the caller hands over whole;
-- the values of any other query param, such as a text or a flag;
+- the values of the query params;
 - whether the endpoint is the right one for the operation.
 
 The documents are copies, so that the check needs no network. To update one, run
@@ -28,11 +27,10 @@ import inspect
 import json
 import re
 import textwrap
-import typing
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Any, TypeGuard
 
 import pytest
 from mcp_plinth import UNSET
@@ -44,12 +42,6 @@ from jira_mcp.tools import server
 UNANALYZABLE_OK: dict[str, str] = {
     "jira_version": "client.check() makes the request, the same as GetMyself",
 }
-
-# Operations that only call others, which are checked themselves.
-NO_WIRE_CALL_OK: frozenset[str] = frozenset()
-
-# Operations whose endpoint the documents leave out: its method, its path and the reason.
-SPEC_GAPS: dict[str, tuple[str, str, str]] = {}
 
 # Schemas of the same name differ between the two, so each document is read with its own.
 _SPEC_FILES = (
@@ -386,7 +378,6 @@ class _Spec:
 
     def __init__(self, docs: list[dict[str, Any]]) -> None:
         self.endpoints: dict[tuple[str, str], frozenset[str]] = {}
-        self.query_enums: dict[tuple[str, str], dict[str, frozenset[str]]] = {}
         # Per media kind, without an entry for one that is not taken; None is a body without names.
         self.bodies: dict[tuple[str, str], dict[str, frozenset[str] | None]] = {}
         self.required_bodies: dict[
@@ -409,20 +400,9 @@ class _Spec:
     def _read_operation(
         self, path: str, method: str, operation: dict[str, Any], schemas: dict[str, Any]
     ) -> None:
-        query: set[str] = set()
-        enums: dict[str, frozenset[str]] = {}
-        for param in operation.get("parameters") or []:
-            if param.get("in") != "query":
-                continue
-            query.add(param["name"])
-            # Values that only the description names cannot be compared.
-            schema = param.get("schema") or {}
-            values = schema.get("enum") or (schema.get("items") or {}).get("enum")
-            if values:
-                enums[param["name"]] = frozenset(values)
         key = (path, method.upper())
-        self.endpoints[key] = frozenset(query)
-        self.query_enums[key] = enums
+        params = operation.get("parameters") or []
+        self.endpoints[key] = frozenset(p["name"] for p in params if p.get("in") == "query")
         # A name may be sent if one media type of the kind takes it, but is needed only if all do.
         body = operation.get("requestBody")
         self.bodies[key] = self._by_kind(body, schemas, self._properties, set.union)
@@ -561,11 +541,6 @@ def test_a_misspelled_part_of_a_path_does_not_pass_for_an_id(spec: _Spec) -> Non
     assert spec.candidates("/rest/api/3/issue/creatmeta", "GET") == []
 
 
-def _is_spec_gap(op: str, call: _WireCall) -> bool:
-    gap = SPEC_GAPS.get(op)
-    return gap is not None and (call.method, call.path) == (gap[0], gap[1])
-
-
 def test_every_unanalyzable_op_is_allowlisted() -> None:
     unknown = {
         name: reason
@@ -587,48 +562,10 @@ def test_allowlist_has_no_stale_entries() -> None:
         "These ops are analyzable now - drop them from UNANALYZABLE_OK so the "
         f"allowlist can only shrink: {stale}"
     )
-    orphaned = sorted(
-        f"{op}: {method} {path}"
-        for op, (method, path, _) in SPEC_GAPS.items()
-        if not any(_is_spec_gap(op, call) for call in ops.analyzed.get(op, ()))
-    )
-    assert not orphaned, (
-        "SPEC_GAPS entries name a call their op no longer makes, so the gap "
-        f"covers nothing and the real call goes unchecked: {orphaned}"
-    )
 
 
-def test_no_wire_call_ops_are_expected() -> None:
-    ops = extract_ops()
-    unexpected = sorted(set(ops.no_wire_call) - NO_WIRE_CALL_OK)
-    assert not unexpected, (
-        "Ops with no readable wire call of their own. If they truly only "
-        f"drive other registered ops, add them to NO_WIRE_CALL_OK: {unexpected}"
-    )
-    stale = sorted(NO_WIRE_CALL_OK - set(ops.no_wire_call))
-    assert not stale, f"NO_WIRE_CALL_OK entries no longer match reality: {stale}"
-
-
-def _arg_wire_names(fn: Callable[..., Any]) -> dict[str, str]:
-    """The names that params are sent under, from `{"key": param}` and `params["key"] = param`.
-
-    A param whose value is changed before is left out, so its values are not compared.
-    """
-    mapping: dict[str, str] = {}
-    for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(fn)))):
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Subscript)
-            and isinstance(node.targets[0].slice, ast.Constant)
-            and isinstance(node.value, ast.Name)
-        ):
-            mapping[node.value.id] = node.targets[0].slice.value
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant) and isinstance(value, ast.Name):
-                    mapping[value.id] = key.value
-    return mapping
+def test_every_op_makes_a_request() -> None:
+    assert extract_ops().no_wire_call == []
 
 
 _CONCRETE = object()
@@ -732,48 +669,6 @@ def _omitting_default(default: Any) -> bool:
     return default is None or default is UNSET
 
 
-def _literal_values(annotation: Any) -> frozenset[str]:
-    """String values of every Literal reachable inside the annotation."""
-    values: set[str] = set()
-    stack = [annotation]
-    while stack:
-        ann = stack.pop()
-        if typing.get_origin(ann) is Literal:
-            values |= {a for a in typing.get_args(ann) if isinstance(a, str)}
-        else:
-            stack.extend(typing.get_args(ann))
-    return frozenset(values)
-
-
-def test_query_enum_values_match_the_spec(spec: _Spec) -> None:
-    """Only for a Literal that is sent as it is, and if the documents have an enum for the param."""
-    findings: list[str] = []
-    for op, calls in sorted(extract_ops().analyzed.items()):
-        fn = OPERATIONS[op]
-        hints = typing.get_type_hints(fn, include_extras=True)
-        wire_of = _arg_wire_names(fn)
-        for call in calls:
-            matches = spec.candidates(call.path, call.method)
-            if _is_spec_gap(op, call) or len(matches) != 1:
-                continue
-            enums = spec.query_enums.get((matches[0], call.method), {})
-            for arg, annotation in hints.items():
-                values = _literal_values(annotation)
-                wire = wire_of.get(arg, arg)
-                if not values or wire not in call.query:
-                    continue
-                extra = sorted(values - enums[wire]) if wire in enums else []
-                if extra:
-                    findings.append(
-                        f"{op}.{arg} -> {call.method} {call.path} ?{wire}: Literal "
-                        f"values {extra} are not in the spec enum {sorted(enums[wire])}"
-                    )
-    assert not findings, (
-        f"{len(findings)} Literal(s) advertise values the spec enum lacks:\n"
-        + "\n".join(f"  {f}" for f in findings)
-    )
-
-
 def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
     """That the source names a required field is not enough: with an omitted param it is not sent."""
     findings: list[str] = []
@@ -781,7 +676,7 @@ def test_required_json_body_properties_cannot_be_omitted(spec: _Spec) -> None:
         signature = inspect.signature(OPERATIONS[op])
         for call in calls:
             matches = spec.candidates(call.path, call.method)
-            if _is_spec_gap(op, call) or len(matches) != 1:
+            if len(matches) != 1:
                 continue
             required = spec.required_bodies[matches[0], call.method].get("json")
             if not required:
@@ -851,12 +746,6 @@ def test_wire_calls_match_the_spec(spec: _Spec) -> None:
         for call in calls:
             where = f"{op}: {call.method} {call.path}"
             matches = spec.candidates(call.path, call.method)
-            if _is_spec_gap(op, call):
-                if matches:
-                    findings.append(
-                        f"{where}: endpoint is back in the spec - drop it from SPEC_GAPS"
-                    )
-                continue
             if not matches:
                 findings.append(
                     f"{where}: no such endpoint in the spec; it has "

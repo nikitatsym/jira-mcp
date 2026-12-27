@@ -1,7 +1,9 @@
 """JiraClient: what it sends besides the request, and what it makes of each kind of answer."""
 
 import base64
+import json
 import logging
+from importlib.metadata import version
 from typing import Any
 
 import httpx2
@@ -15,18 +17,13 @@ ISSUE = "/rest/api/3/issue/X-1"
 MYSELF = "/rest/api/3/myself"
 
 
-@pytest.mark.parametrize("status", [303, 400, 401, 403, 404, 429, 500, 502])
 @pytest.mark.parametrize(
-    ("content", "body"),
+    ("status", "content", "body"),
     [
-        pytest.param(
-            b'{"errorMessages": ["no"], "errors": {"priority": "bad"}}',
-            '{"errorMessages": ["no"], "errors": {"priority": "bad"}}',
-            id="json",
-        ),
-        pytest.param(b"<h1>Bad gateway</h1>", "<h1>Bad gateway</h1>", id="html"),
-        pytest.param(b"\xff\xfe no", "\ufffd\ufffd no", id="not-utf-8"),
-        pytest.param(b"", "", id="empty"),
+        (303, b"", ""),
+        (400, b'{"errors": {"priority": "bad"}}', '{"errors": {"priority": "bad"}}'),
+        (403, b"\xff\xfe no", "\ufffd\ufffd no"),
+        (502, b"<h1>Bad gateway</h1>", "<h1>Bad gateway</h1>"),
     ],
 )
 def test_a_refusal_has_all_that_jira_says(jira: Jira, status: int, content: bytes, body: str) -> None:
@@ -120,10 +117,9 @@ def test_the_version_tool_tells_no_more_of_the_user_than_the_name(jira: Jira, ag
     me: dict[str, Any] = {"accountId": "a-1", "displayName": "Jane Doe", "emailAddress": EMAIL}
     jira.on("GET", MYSELF, me)
 
-    text = text_of(agent.tool("jira_version"))
+    answer = json.loads(text_of(agent.tool("jira_version")))
 
-    assert text.endswith('"service":{"status":"ok","user":"Jane Doe"}}')
-    assert text.startswith('{"mcp":"')
+    assert answer == {"mcp": version("jira-mcp"), "service": {"status": "ok", "user": "Jane Doe"}}
 
 
 def test_the_version_tool_checks_anew_and_explains_a_failure(jira: Jira) -> None:

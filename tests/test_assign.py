@@ -52,9 +52,14 @@ def test_the_help_tells_which_user_to_name(agent: Agent) -> None:
     assert '"-1"' in text
 
 
-@pytest.mark.parametrize("fields", [{}, {"assignee": {}}, {"assignee": {"accountId": None}}])
 @pytest.mark.parametrize(
-    ("operation", "params"), [("AssignIssue", {"account_id": "a-1"}), ("UnassignIssue", {})]
+    ("operation", "params", "fields"),
+    [
+        ("AssignIssue", {"account_id": "a-1"}, {}),
+        ("AssignIssue", {"account_id": "a-1"}, {"assignee": {"accountId": None}}),
+        ("UnassignIssue", {}, {}),
+        ("UnassignIssue", {}, {"assignee": {}}),
+    ],
 )
 def test_an_assignee_that_is_not_shown_proves_nothing(
     jira: Jira, agent: Agent, operation: str, params: dict[str, str], fields: dict[str, Any]

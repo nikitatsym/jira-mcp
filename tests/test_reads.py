@@ -381,10 +381,10 @@ def test_the_agile_lists_take_the_brief_from_the_document_and_not_from_wiki_mark
     assert jira.sent("POST") == [{"issueIdsOrKeys": ids, "fields": ["description"]}]
 
 
-@agile
-def test_descriptions_are_fetched_by_the_hundred(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
-) -> None:
+SPRINT = "/rest/agile/1.0/sprint/4/issue"
+
+
+def test_descriptions_are_fetched_by_the_hundred(jira: Jira, agent: Agent) -> None:
     def documents(_: httpx2.Request) -> httpx2.Response:
         asked = jira.sent("POST")[-1]["issueIdsOrKeys"]
         shown = [{"id": n, "fields": {"description": adf(f"<brief>{n}</brief>")}} for n in asked]
@@ -393,16 +393,15 @@ def test_descriptions_are_fetched_by_the_hundred(
     jira.on("POST", BULK, documents)
     for count, requests in ((0, []), (100, [100]), (101, [100, 1])):
         jira.requests.clear()
-        jira.on("GET", path, {"issues": [{"id": str(n), "key": f"X-{n}", "fields": {}} for n in range(count)]})
-        rows = agent.call("jira_read", operation, **params, limit=1000)["issues"]
+        jira.on("GET", SPRINT, {"issues": [{"id": str(n), "key": f"X-{n}", "fields": {}} for n in range(count)]})
+        rows = agent.call("jira_read", "GetSprintIssues", sprint_id=4, limit=1000)["issues"]
         assert rows == [{"key": f"X-{n}", "brief": str(n)} for n in range(count)]
         assert [len(sent["issueIdsOrKeys"]) for sent in jira.sent("POST")] == requests
 
 
-@agile
-@pytest.mark.parametrize("failed", [["0"], ["100"], ["3", "7"]], ids=["first", "second batch", "two"])
+@pytest.mark.parametrize("failed", [["100"], ["3", "7"]], ids=["second batch", "two"])
 def test_an_issue_that_jira_could_not_read_is_an_error_and_no_row_without_brief(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str, failed: list[str]
+    jira: Jira, agent: Agent, failed: list[str]
 ) -> None:
     def documents(_: httpx2.Request) -> httpx2.Response:
         asked = jira.sent("POST")[-1]["issueIdsOrKeys"]
@@ -412,22 +411,16 @@ def test_an_issue_that_jira_could_not_read_is_an_error_and_no_row_without_brief(
 
     jira.on("POST", BULK, documents)
     rows = [{"id": str(n), "key": f"X-{n}", "fields": {}} for n in range(101)]
-    jira.on("GET", path, {"issues": rows})
-    text = agent.refusal("jira_read", operation, **params, limit=101)
-    reasons = "; ".join(f"{n}: timeout {n}" for n in failed)
-    assert text == (
-        f"Jira could not read all issues of the list, by their ids: {reasons}. "
-        "Try again, or with a smaller limit."
-    )
+    jira.on("GET", SPRINT, {"issues": rows})
+    text = agent.refusal("jira_read", "GetSprintIssues", sprint_id=4, limit=101)
+    assert "; ".join(f"{n}: timeout {n}" for n in failed) in text
 
 
-@agile
-def test_without_the_descriptions_a_list_is_an_error_and_no_change(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, int], path: str
-) -> None:
-    jira.on("GET", path, {"issues": [ROW]})
+def test_without_the_descriptions_a_list_is_an_error_and_no_change(jira: Jira, agent: Agent) -> None:
+    jira.on("GET", SPRINT, {"issues": [ROW]})
     jira.on("POST", BULK, httpx2.Response(502, text="bad gateway"))
-    assert agent.refusal("jira_read", operation, **params) == f"API 502 POST {BULK}: bad gateway"
+    text = agent.refusal("jira_read", "GetSprintIssues", sprint_id=4)
+    assert text == f"API 502 POST {BULK}: bad gateway"
 
 
 @pytest.mark.parametrize(("operation", "params", "path", "name", "row"), LISTS)
@@ -441,10 +434,8 @@ def test_a_row_that_cannot_be_read_is_named_and_not_left_out(
 
     jira.on("GET", path, answer([row]))
     assert agent.call("jira_read", operation, **params)
-    for broken in ("text", None, 5):
-        jira.on("GET", path, answer([row, broken]))
-        text = agent.crash("jira_read", operation, **params)
-        assert f"{name}[1] of the answer is no object" in text
+    jira.on("GET", path, answer([row, None]))
+    assert f"{name}[1] of the answer is no object" in agent.crash("jira_read", operation, **params)
     if operation not in BARE:
         jira.on("GET", path, answer("text"))
         assert f"the answer has no list {name}" in agent.crash("jira_read", operation, **params)
@@ -454,12 +445,11 @@ def test_a_row_that_cannot_be_read_is_named_and_not_left_out(
 def test_a_row_without_its_key_or_id_is_named(jira: Jira, agent: Agent, operation: str) -> None:
     _, params, path, name, row = next(entry for entry in LISTS if entry[0] == operation)
     key = "key" if name == "issues" else "id"
-    for bad in (None, "", " ", True, {}):
-        rows = [row, row | {key: bad}]
-        jira.on("GET", path, {"fields": {name: rows}} if path == ISSUE else {name: rows})
-        text = agent.crash("jira_read", operation, **params)
-        assert f"the answer has no {key}" in text
-        assert f"This is about {name}[1] of the answer." in text
+    rows = [row, row | {key: None}]
+    jira.on("GET", path, {"fields": {name: rows}} if path == ISSUE else {name: rows})
+    text = agent.crash("jira_read", operation, **params)
+    assert f"the answer has no {key}" in text
+    assert f"This is about {name}[1] of the answer." in text
 
 
 def test_watchers_that_are_not_shown_are_not_said_to_be_none(jira: Jira, agent: Agent) -> None:

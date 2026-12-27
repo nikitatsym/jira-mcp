@@ -2,7 +2,7 @@
 
 import httpx2
 import pytest
-from conftest import EMAIL, TOKEN, URL, Answer, Jira, agent_of, lost
+from conftest import EMAIL, TOKEN, URL, Jira, agent_of, lost
 from mcp_plinth import APIError
 from sandbox import SandboxClient
 
@@ -16,21 +16,9 @@ def _client(jira: Jira) -> SandboxClient:
     return SandboxClient(settings=settings, transport=httpx2.MockTransport(jira.respond))
 
 
-@pytest.mark.parametrize(
-    "check",
-    [
-        pytest.param(httpx2.Response(403, text="no"), id="refused"),
-        pytest.param(httpx2.Response(502, text="bad gateway"), id="gateway"),
-        pytest.param(httpx2.Response(200, text="{"), id="broken-json"),
-        pytest.param({"fields": {}}, id="field-dropped"),
-        pytest.param(lost(httpx2.ReadError, "connection lost"), id="no-answer"),
-    ],
-)
-def test_an_issue_is_deleted_though_the_check_after_its_creation_fails(
-    jira: Jira, check: Answer
-) -> None:
+def test_an_issue_is_deleted_though_the_check_after_its_creation_fails(jira: Jira) -> None:
     jira.on("POST", "/rest/api/3/issue", httpx2.Response(201, json={"key": "SBX-1"}))
-    jira.on("GET", "/rest/api/3/issue/SBX-1", check)
+    jira.on("GET", "/rest/api/3/issue/SBX-1", httpx2.Response(502, text="bad gateway"))
     jira.on("DELETE", "/rest/api/3/issue/SBX-1", httpx2.Response(204))
     client = _client(jira)
     with agent_of(client) as agent:

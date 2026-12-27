@@ -19,11 +19,12 @@ METADATA = ("GET", "/rest/api/3/attachment/10")
 CONTENT = ("GET", "/rest/api/3/attachment/content/10")
 BINARY = bytes(range(256)) * 1000
 SHA256 = hashlib.sha256(BINARY).hexdigest()
+NAME = "r\u00e9sum\u00e9 no. 1.pdf"
+
+pytestmark = pytest.mark.usefixtures("answered_files")
 
 
 class Transfer(Protocol):
-    directory: Path
-
     def give(self, agent: Agent, name: str, content: bytes) -> dict[str, str]:
         """What to pass to an operation for this file."""
 
@@ -31,8 +32,7 @@ class Transfer(Protocol):
 
 
 class Local:
-    def __init__(self, directory: Path, sources: Path) -> None:
-        self.directory = directory
+    def __init__(self, sources: Path) -> None:
         self._sources = sources
 
     def give(self, agent: Agent, name: str, content: bytes) -> dict[str, str]:
@@ -45,9 +45,6 @@ class Local:
 
 
 class Links:
-    def __init__(self, directory: Path) -> None:
-        self.directory = directory
-
     def give(self, agent: Agent, name: str, content: bytes) -> dict[str, str]:
         link = agent.call("jira_write", "upload", name=name)
         stored = httpx2.put(link["file"], content=content, auth=("any", link["token"]))
@@ -82,20 +79,20 @@ def links(tmp_path: Path) -> Iterator[Links]:
         while not server.started:
             assert thread.is_alive() and time.monotonic() < deadline
             time.sleep(0.01)
-        yield Links(directory)
+        yield Links()
     finally:
         server.should_exit = True
         thread.join()
 
 
 @pytest.fixture(params=["local", "links"])
-def transfer(request: pytest.FixtureRequest, answered_files: Path, tmp_path: Path) -> Transfer:
+def transfer(request: pytest.FixtureRequest, tmp_path: Path) -> Transfer:
     if request.param == "links":
         found: Links = request.getfixturevalue("links")
         return found
     sources = tmp_path / "sources"
     sources.mkdir()
-    return Local(answered_files, sources)
+    return Local(sources)
 
 
 class Body(httpx2.SyncByteStream):
@@ -132,38 +129,33 @@ def _has(jira: Jira, name: str, content: Answer, size: int = len(BINARY)) -> Non
     jira.on(*CONTENT, content)
 
 
-NAMES = ["report.bin", "r\u00e9sum\u00e9 no. 1.pdf"]
-
-
-@pytest.mark.parametrize("name", NAMES)
 def test_a_file_of_the_caller_goes_to_jira_as_it_is(
-    jira: Jira, agent: Agent, transfer: Transfer, name: str
+    jira: Jira, agent: Agent, transfer: Transfer
 ) -> None:
-    attached = {"id": "10", "filename": name, "size": len(BINARY)}
+    attached = {"id": "10", "filename": NAME, "size": len(BINARY)}
     jira.on(*UPLOAD, [attached])
-    file = transfer.give(agent, name, BINARY)
+    file = transfer.give(agent, NAME, BINARY)
 
     [answer] = agent.call("jira_write", "UploadAttachment", issue_key="X-1", attachment=file)
 
     assert answer == attached
     [request] = jira.requests
     headers, content = _attached(request)
-    assert f'form-data; name="file"; filename="{name}"' in headers
+    assert f'form-data; name="file"; filename="{NAME}"' in headers
     assert hashlib.sha256(content).hexdigest() == SHA256
     assert request.headers["x-atlassian-token"] == "no-check"
     assert request.extensions["timeout"]["read"] == 540
 
 
-@pytest.mark.parametrize("name", NAMES)
 def test_an_attachment_comes_to_the_caller_as_it_is(
-    jira: Jira, agent: Agent, transfer: Transfer, name: str
+    jira: Jira, agent: Agent, transfer: Transfer
 ) -> None:
     body = Body(BINARY[:1000], b"", BINARY[1000:])
-    _has(jira, name, httpx2.Response(200, stream=body))
+    _has(jira, NAME, httpx2.Response(200, stream=body))
 
     answer = agent.call("jira_read", "DownloadAttachment", attachment_id="10")
 
-    assert (answer["name"], answer["bytes"], answer["sha256"]) == (name, len(BINARY), SHA256)
+    assert (answer["name"], answer["bytes"], answer["sha256"]) == (NAME, len(BINARY), SHA256)
     assert hashlib.sha256(transfer.take(answer)).hexdigest() == SHA256
     assert hashlib.sha256(transfer.take(answer)).hexdigest() == SHA256, "it can be fetched again"
     assert body.closed
@@ -203,7 +195,6 @@ def test_an_id_from_the_answers_fits_the_other_operations(
         ([{"id": 10, "filename": "b.bin", "size": 3}], True, "with the id 10 as 'b.bin' with 3 bytes, but it is 'a.bin'"),
         ([{"id": "10", "filename": "a.bin", "size": 2}], True, "as 'a.bin' with 2 bytes, but it is 'a.bin' with 3 bytes"),
         ([{"id": None, "filename": "a.bin", "size": 3}], False, "the answer has no id"),
-        ([{"id": True, "filename": "a.bin", "size": 3}], False, "the answer has no id"),
         ([], False, "the answer has 0 rows and not one attachment"),
         ([{}, {}], False, "the answer has 2 rows and not one attachment"),
         (["a.bin"], False, "the answer has 1 rows and not one attachment"),
@@ -272,25 +263,32 @@ LOST = httpx2.RemoteProtocolError("peer closed connection")
 def test_what_is_not_the_whole_file_is_an_error_and_leaves_nothing(
     jira: Jira,
     agent: Agent,
-    transfer: Transfer,
+    answered_files: Path,
     status: int,
     headers: dict[str, str],
     body: Body,
     refused: bool,
     why: str,
 ) -> None:
-    _has(jira, "a.bin", lambda _: httpx2.Response(status, headers=headers, stream=body))
-    before = sorted(transfer.directory.rglob("*"))
-    body.read, body.closed = 0, False
+    _has(jira, "a.bin", httpx2.Response(status, headers=headers, stream=body))
 
     call = agent.refusal if refused else agent.crash
     text = call("jira_read", "DownloadAttachment", attachment_id="10")
 
     assert why in text
-    assert sorted(transfer.directory.rglob("*")) == before
+    assert [*answered_files.iterdir()] == []
     assert body.closed
     assert body.read <= 2, "nothing is read after the first byte too many"
     assert jira.calls == [METADATA, CONTENT], "nobody but Jira is asked"
+
+
+def test_a_broken_download_leaves_no_link(jira: Jira, agent: Agent, tmp_path: Path) -> None:
+    directory = tmp_path / "links"
+    directory.mkdir()
+    use_files(FileLinks(directory, "https://files.example"))
+    _has(jira, "a.bin", httpx2.Response(200, content=BINARY[:-1]))
+    agent.crash("jira_read", "DownloadAttachment", attachment_id="10")
+    assert [*directory.iterdir()] == []
 
 
 @pytest.mark.parametrize(

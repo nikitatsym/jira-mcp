@@ -155,7 +155,7 @@ def agent(jira: Jira) -> Iterator[Agent]:
         yield calls
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def answered_files(tmp_path: Path) -> Iterator[Path]:
     """Files as over stdio, with the answers in this directory; the mode is for the whole process."""
     before = current_files()

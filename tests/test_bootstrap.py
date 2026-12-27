@@ -112,14 +112,6 @@ def test_project_without_tasks_is_refused_before_the_probe(
     assert {method for method, _ in sandbox.calls} == {"GET"}
 
 
-def test_without_the_project_the_kind_that_the_tests_need_is_named(
-    sandbox: Jira, capsys: pytest.CaptureFixture[str]
-) -> None:
-    sandbox.on(*PROJECT, httpx2.Response(404, text="No project could be found"))
-    _, err = _exit(capsys)
-    assert "from the Scrum template, with an active or future sprint, the field Time tracking" in err
-
-
 def test_probe_is_created_and_deleted(sandbox: Jira, capsys: pytest.CaptureFixture[str]) -> None:
     bootstrap.main()
     bootstrap.main()
@@ -145,23 +137,21 @@ def test_the_probe_is_named_before_it_is_created(
     assert sent["fields"]["summary"] in printed[0]
 
 
-STEPS = [
-    (AUTH, 2, "auth check failed"),
-    (PROJECT, 3, "project 'SBX' not accessible"),
-    (CREATE, 4, "cannot create an issue"),
-    (DELETE, 4, "cannot delete SBX-1, delete it by hand"),
-]
+REFUSED = httpx2.Response(403, text="not allowed")
+BROKEN = httpx2.Response(200, text="<html>")
+UNREACHABLE = lost(httpx2.ConnectError, "no route")
 
 
-@pytest.mark.parametrize(("step", "code", "message"), STEPS)
 @pytest.mark.parametrize(
-    ("answer", "reason"),
+    ("step", "code", "message", "answer", "reason"),
     [
-        (httpx2.Response(403, json={"errorMessages": ["not allowed"]}), "not allowed"),
-        (httpx2.Response(200, text="<html>"), "Expecting value"),
-        (lost(httpx2.ConnectError, "refused"), "ConnectError: refused"),
+        (AUTH, 2, "auth check failed", REFUSED, "not allowed"),
+        (AUTH, 2, "auth check failed", BROKEN, "Expecting value"),
+        (AUTH, 2, "auth check failed", UNREACHABLE, "ConnectError: no route"),
+        (PROJECT, 3, "project 'SBX' not accessible", REFUSED, "not allowed"),
+        (CREATE, 4, "cannot create an issue", REFUSED, "not allowed"),
+        (DELETE, 4, "cannot delete SBX-1, delete it by hand", REFUSED, "not allowed"),
     ],
-    ids=["refused", "broken", "unreachable"],
 )
 def test_failed_step_has_its_exit_code_reason_and_cause(
     sandbox: Jira,

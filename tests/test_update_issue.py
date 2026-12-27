@@ -5,7 +5,7 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import Agent, Jira
-from test_create_issue import FIELDS
+from test_create_issue import SHARED
 
 ISSUE = "/rest/api/3/issue/X-1"
 
@@ -22,11 +22,7 @@ def saves(jira: Jira) -> None:
 
 @pytest.mark.parametrize(
     ("params", "fields"),
-    [
-        *FIELDS,
-        ({"summary": "new"}, {"summary": "new"}),
-        ({"description": None}, {"description": None}),
-    ],
+    [*SHARED, ({"summary": "new", "description": None}, {"summary": "new", "description": None})],
 )
 def test_only_what_is_passed_changes_and_null_clears(
     jira: Jira, agent: Agent, params: dict[str, Any], fields: dict[str, Any]

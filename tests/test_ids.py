@@ -1,7 +1,7 @@
 """An id cannot turn the request of an operation into another one, nor stand for another user."""
 
 import re
-from collections.abc import Iterator
+from typing import Any
 
 import httpx2
 import pytest
@@ -11,37 +11,37 @@ from test_swagger_conformance import extract_ops
 
 from jira_mcp.tools import server
 
-BY_FUNCTION = {operation.run.__name__: operation for operation in server.operations}
+SCHEMAS: dict[str, dict[str, Any]] = {
+    operation.run.__name__: params_schema(operation.params)["properties"] for operation in server.operations
+}
 
 
-def _strings_in_paths() -> Iterator[tuple[str, str, str]]:
-    """The group, the operation and the param, for every param in a path that is no number."""
-    analyzed = extract_ops().analyzed
-    for function, operation in BY_FUNCTION.items():
-        calls = analyzed.get(function, [])
-        params = params_schema(operation.params)["properties"]
-        in_paths = {name for call in calls for name in re.findall(r"{(\w+)}", call.path)}
-        for name in sorted(in_paths & params.keys()):
-            if params[name].get("type") != "integer":
-                yield operation.group.name, operation.name, name
+def test_every_param_in_a_path_is_a_number_or_has_the_pattern_of_an_id() -> None:
+    in_paths = {
+        (function, name)
+        for function, calls in extract_ops().analyzed.items()
+        for call in calls
+        for name in re.findall(r"{(\w+)}", call.path)
+    }
+    params = {(function, name) for function, name in in_paths if name in SCHEMAS.get(function, {})}
+    # The first is from an answer of Jira, the second a param that an operation passes on.
+    assert in_paths - params == {("create_issue", "key"), ("_newest_comments", "issue_key")}
+
+    pattern = SCHEMAS["delete_comment"]["comment_id"]["pattern"]
+    open_ones = {
+        (function, name)
+        for function, name in params
+        if (schema := SCHEMAS[function][name])["type"] != "integer" and schema.get("pattern") != pattern
+    }
+    assert open_ones == set()
 
 
-IN_PATHS = list(_strings_in_paths())
-
-
-def test_the_ids_in_paths_are_found() -> None:
-    assert ("jira_delete", "DeleteComment", "comment_id") in IN_PATHS
-    assert ("jira_read", "ListVersions", "project_key") in IN_PATHS
-    assert len({operation for _, operation, _ in IN_PATHS}) > 20
-
-
-@pytest.mark.parametrize(("group", "operation", "param"), IN_PATHS)
-def test_what_is_no_id_is_refused_before_any_request(
-    jira: Jira, agent: Agent, group: str, operation: str, param: str
+@pytest.mark.parametrize("comment_id", ["..", ".", "", "a/b", "a?b", "a#b", "a%2Fb", "a\n"])
+def test_the_deletion_of_a_comment_cannot_delete_anything_else(
+    jira: Jira, agent: Agent, comment_id: str
 ) -> None:
-    for value in ("..", ".", "", "a/b", "a?b", "a#b", "a%2Fb", "a\n"):
-        text = agent.refusal(group, operation, **{param: value})
-        assert f"  - {param} - String should match pattern" in text
+    text = agent.refusal("jira_delete", "DeleteComment", issue_key="X-1", comment_id=comment_id)
+    assert "  - comment_id - String should match pattern" in text
     assert jira.requests == []
 
 

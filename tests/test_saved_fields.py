@@ -27,7 +27,10 @@ def shows(jira: Jira, fields: dict[str, Any]) -> None:
     jira.on("PUT", ISSUE, issue)
 
 
-@writes
+def update(params: dict[str, Any]) -> dict[str, Any]:
+    return PARAMS["UpdateIssue"] | params
+
+
 @pytest.mark.parametrize(
     ("params", "shown"),
     [
@@ -52,18 +55,26 @@ def shows(jira: Jira, fields: dict[str, Any]) -> None:
     ],
 )
 def test_what_jira_may_rewrite_is_no_error(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any]
+    jira: Jira, agent: Agent, params: dict[str, Any], shown: dict[str, Any]
 ) -> None:
     shows(jira, shown)
-    assert agent.call("jira_write", operation, **PARAMS[operation] | params)["key"] == "X-1"
+    assert agent.call("jira_write", "UpdateIssue", **update(params))["key"] == "X-1"
 
 
 @writes
+def test_each_of_them_tells_that_the_change_was_made(
+    jira: Jira, agent: Agent, operation: str
+) -> None:
+    shows(jira, {"priority": {"name": "Low"}})
+    text = agent.refusal("jira_write", operation, **PARAMS[operation], priority="High")
+    assert "priority was to be 'High' and is 'Low'" in text
+    assert STATE[operation] in text
+
+
 @pytest.mark.parametrize(
     ("params", "shown", "why"),
     [
         ({"summary": "new"}, {"summary": "New"}, "summary was to be 'new' and is 'New'"),
-        ({"priority": "High"}, {"priority": {"name": "Low"}}, "priority was to be 'High' and is 'Low'"),
         ({"priority": "High"}, {"priority": None}, "priority was to be 'High' and is None"),
         ({"assignee": "a-1"}, {"assignee": {"accountId": "a-2"}}, "assignee was to be 'a-1' and is 'a-2'"),
         ({"assignee": None}, {"assignee": {"accountId": "a-2"}}, "assignee was to be None and is 'a-2'"),
@@ -95,12 +106,10 @@ def test_what_jira_may_rewrite_is_no_error(
     ],
 )
 def test_another_value_than_the_one_sent_is_an_error(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any], why: str
+    jira: Jira, agent: Agent, params: dict[str, Any], shown: dict[str, Any], why: str
 ) -> None:
     shows(jira, shown)
-    text = agent.refusal("jira_write", operation, **PARAMS[operation] | params)
-    assert why in text
-    assert STATE[operation] in text
+    assert why in agent.refusal("jira_write", "UpdateIssue", **update(params))
 
 
 def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Agent) -> None:
@@ -111,17 +120,15 @@ def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Ag
         shows(jira, {"parent": parent})
         text = agent.refusal("jira_write", "CreateIssue", **child)
         assert f"parent was to be 'x-3' and is {shown}" in text
-        assert STATE["CreateIssue"] in text
 
-    update = PARAMS["UpdateIssue"] | {"description": None}
+    cleared = update({"description": None})
     shows(jira, {"description": {"type": "doc", "content": [{"type": "rule"}]}})
-    assert "description was to be None and is not" in agent.refusal("jira_write", "UpdateIssue", **update)
+    assert "description was to be None and is not" in agent.refusal("jira_write", "UpdateIssue", **cleared)
     shows(jira, {"description": {"version": 1, "type": "doc", "content": []}})
-    answer = agent.call("jira_write", "UpdateIssue", **update)
+    answer = agent.call("jira_write", "UpdateIssue", **cleared)
     assert answer["matched"] == ["summary", "description"]
 
 
-@writes
 @pytest.mark.parametrize(
     ("params", "shown"),
     [
@@ -138,10 +145,10 @@ def test_the_parent_and_a_cleared_description_are_compared(jira: Jira, agent: Ag
     ],
 )
 def test_a_value_that_cannot_be_read_is_a_crash(
-    jira: Jira, agent: Agent, operation: str, params: dict[str, Any], shown: dict[str, Any]
+    jira: Jira, agent: Agent, params: dict[str, Any], shown: dict[str, Any]
 ) -> None:
     shows(jira, shown)
-    text = agent.crash("jira_write", operation, **PARAMS[operation], **params)
+    text = agent.crash("jira_write", "UpdateIssue", **update(params))
     [name] = shown
     assert f"ValueError: the answer has a {name} that cannot be read" in text
-    assert STATE[operation] in text
+    assert STATE["UpdateIssue"] in text

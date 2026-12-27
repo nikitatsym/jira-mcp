@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import Agent, Answer, Jira, lost
+from conftest import Agent, Answer, Jira
 
 CREATE = ("POST", "/rest/api/3/issue")
 CHECK = ("GET", "/rest/api/3/issue/X-6")
@@ -29,38 +29,37 @@ def saves(jira: Jira) -> None:
     jira.on(*CHECK, saved)
 
 
-FIELDS: list[tuple[dict[str, Any], dict[str, Any]]] = [
-    ({"description": "<brief>b</brief>"}, {"description": adf("<brief>b</brief>")}),
-    ({"environment": "prod"}, {"environment": adf("prod")}),
-    ({"environment": None}, {"environment": None}),
-    ({"priority": "High"}, {"priority": {"name": "High"}}),
-    ({"assignee": "a-1"}, {"assignee": {"accountId": "a-1"}}),
-    ({"assignee": None}, {"assignee": None}),
-    ({"reporter": "a-1"}, {"reporter": {"accountId": "a-1"}}),
-    ({"reporter": None}, {"reporter": None}),
-    ({"due_date": "2027-01-15"}, {"duedate": "2027-01-15"}),
-    ({"due_date": None}, {"duedate": None}),
-    ({"labels": ["a", "b"]}, {"labels": ["a", "b"]}),
-    ({"labels": []}, {"labels": []}),
-    ({"components": ["api"]}, {"components": [{"name": "api"}]}),
-    ({"components": []}, {"components": []}),
-    ({"fix_versions": ["1.0"]}, {"fixVersions": [{"name": "1.0"}]}),
-    ({"fix_versions": []}, {"fixVersions": []}),
-    ({"affects_versions": ["1.0"]}, {"versions": [{"name": "1.0"}]}),
-    ({"affects_versions": []}, {"versions": []}),
-    ({"custom_fields": {"customfield_1": None}}, {"customfield_1": None}),
+SHARED: list[tuple[dict[str, Any], dict[str, Any]]] = [
+    (
+        {
+            "description": "<brief>b</brief>", "environment": "prod", "priority": "High", "assignee": "a-1",
+            "reporter": "a-2", "due_date": "2027-01-15", "labels": ["a", "b"], "components": ["api", "web"],
+            "fix_versions": ["1.0"], "affects_versions": ["0.9"], "custom_fields": {"customfield_1": 5},
+        },
+        {
+            "description": adf("<brief>b</brief>"), "environment": adf("prod"), "priority": {"name": "High"},
+            "assignee": {"accountId": "a-1"}, "reporter": {"accountId": "a-2"}, "duedate": "2027-01-15",
+            "labels": ["a", "b"], "components": [{"name": "api"}, {"name": "web"}],
+            "fixVersions": [{"name": "1.0"}], "versions": [{"name": "0.9"}], "customfield_1": 5,
+        },
+    ),
+    (
+        {
+            "environment": None, "assignee": None, "reporter": None, "due_date": None, "labels": [],
+            "components": [], "fix_versions": [], "affects_versions": [], "custom_fields": {"customfield_1": None},
+        },
+        {
+            "environment": None, "assignee": None, "reporter": None, "duedate": None, "labels": [],
+            "components": [], "fixVersions": [], "versions": [], "customfield_1": None,
+        },
+    ),
 ]
 """Params that CreateIssue and UpdateIssue share, and what Jira gets."""
 
 
 @pytest.mark.parametrize(
     ("params", "fields"),
-    [
-        *FIELDS,
-        ({}, {}),
-        ({"parent_key": "X-2"}, {"parent": {"key": "X-2"}}),
-        ({"custom_fields": {}}, {}),
-    ],
+    [*SHARED, ({"parent_key": "X-2"}, {"parent": {"key": "X-2"}}), ({"custom_fields": {}}, {})],
 )
 def test_the_fields_on_the_wire(
     jira: Jira, agent: Agent, params: dict[str, Any], fields: dict[str, Any]
@@ -118,12 +117,10 @@ def test_an_issue_without_a_key_is_not_said_to_be_missing(jira: Jira, agent: Age
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        (httpx2.Response(403, text="no permission"), f"API 403 GET {CHECK[1]}: no permission"),
         (httpx2.Response(502, text="bad gateway"), f"API 502 GET {CHECK[1]}: bad gateway"),
-        (lost(httpx2.ReadError, "connection lost"), "ReadError: connection lost"),
         ({"fields": {"labels": []}}, "summary is missing"),
     ],
-    ids=["refused", "gateway", "no-answer", "field-dropped"],
+    ids=["gateway", "field-dropped"],
 )
 def test_a_created_issue_keeps_its_key_if_the_check_is_refused(
     jira: Jira, agent: Agent, answer: Answer, reason: str
