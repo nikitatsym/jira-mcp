@@ -73,15 +73,15 @@ def test_jira_gets_the_basic_credential_and_has_a_time_limit(jira: Jira) -> None
 def test_the_log_has_neither_the_query_nor_the_credential(
     jira: Jira, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jira_mcp")
+    caplog.set_level(logging.INFO, logger="mcp_plinth.client")
     jira.on("GET", ISSUE, lambda _: httpx2.Response(404))
 
     with pytest.raises(APIError):
         jira.client().get(ISSUE, params={"fields": "a-private-word"})
 
-    [record] = [r for r in caplog.records if r.name == "jira_mcp.client"]
+    [record] = [r for r in caplog.records if r.name == "mcp_plinth.client"]
     assert record.levelno == logging.WARNING
-    assert record.getMessage().startswith(f"GET {ISSUE} 404 ")
+    assert record.getMessage().startswith(f"GET {URL}{ISSUE} 404 ")
     assert "a-private-word" not in record.getMessage()
     assert "Basic" not in record.getMessage()
 
